@@ -297,9 +297,10 @@ fn restore_sync(archive_path: &Path, path_filter: Option<&str>) -> Result<(), Co
     if let Some(filter) = path_filter {
         let filter_path = Path::new(filter);
         let has_match = (0..archive.len()).any(|i| {
-            archive
-                .by_index(i)
-                .is_ok_and(|e| Path::new(e.name()).starts_with(filter_path))
+            archive.by_index(i).is_ok_and(|e| {
+                e.name()
+                    .is_ok_and(|n| Path::new(n.as_ref()).starts_with(filter_path))
+            })
         });
         if !has_match {
             let available: Vec<String> = dir_names.clone();
@@ -318,7 +319,10 @@ fn restore_sync(archive_path: &Path, path_filter: Option<&str>) -> Result<(), Co
             .by_index(i)
             .map_err(|e| CoreError::Io(io::Error::other(e)))?;
 
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| CoreError::Io(io::Error::other(e)))?
+            .into_owned();
         if name == "metadata.json" {
             continue;
         }
