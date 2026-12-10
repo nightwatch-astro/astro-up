@@ -121,7 +121,7 @@ pub async fn discover(
                     "hardware discovery: matched device"
                 );
                 matches.push(HardwareMatch {
-                    vid_pid: device_vidpid.clone(),
+                    vid_pid: device_vidpid,
                     device_name: device.Name.clone().unwrap_or_default(),
                     suggested_package: package_id.clone(),
                     already_managed: managed_packages.contains(package_id),
