@@ -49,6 +49,18 @@ fn extract_zip_sync(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, Cor
             .by_index(i)
             .map_err(|e| CoreError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
 
+        // zip 9's enclosed_name() strips leading roots and drive prefixes
+        // instead of rejecting them, so check the raw name first.
+        if entry.name().is_ok_and(|name| is_absolute_entry_name(&name)) {
+            return Err(CoreError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "zip-slip: rejected absolute path in archive: {}",
+                    entry.name().as_deref().unwrap_or("<invalid name>")
+                ),
+            )));
+        }
+
         // Zip-slip protection: enclosed_name() returns None for unsafe paths
         let safe_path = entry.enclosed_name().ok_or_else(|| {
             CoreError::Io(io::Error::new(
@@ -94,6 +106,13 @@ fn extract_zip_sync(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, Cor
 /// Detects if all entries share a single common root directory.
 ///
 /// Returns `Some(prefix)` if a single root is detected, `None` otherwise.
+/// True for an entry name with a root (`/`, `\`) or a drive prefix (`C:`).
+fn is_absolute_entry_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    matches!(bytes.first(), Some(b'/' | b'\\'))
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+}
+
 fn detect_single_root(
     archive: &mut zip::ZipArchive<fs::File>,
 ) -> Result<Option<PathBuf>, CoreError> {
@@ -203,13 +222,12 @@ mod tests {
         assert!(dest.path().join("readme.txt").exists());
     }
 
-    #[tokio::test]
-    async fn reject_zip_slip_attack() {
+    /// Builds a one-entry stored ZIP with a raw entry name. The zip crate's
+    /// ZipWriter sanitizes paths, so the bytes are written by hand.
+    fn raw_zip(malicious_name: &[u8], payload: &[u8]) -> tempfile::NamedTempFile {
         // Build a raw ZIP file with a malicious "../evil.txt" entry.
         // The zip crate's ZipWriter sanitizes paths, so we construct raw bytes.
         // ZIP local file header format: signature + fields + filename + data
-        let malicious_name = b"../evil.txt";
-        let payload = b"malicious content";
         let crc = 0u32; // CRC validation not needed — we're testing path rejection
 
         // Local file header
@@ -272,6 +290,12 @@ mod tests {
 
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), &zip_bytes).unwrap();
+        file
+    }
+
+    #[tokio::test]
+    async fn reject_zip_slip_attack() {
+        let file = raw_zip(b"../evil.txt", b"malicious content");
 
         let dest = tempfile::tempdir().unwrap();
         let result = extract_zip(file.path(), dest.path()).await;
@@ -288,6 +312,29 @@ mod tests {
             !dest.path().join("../evil.txt").exists(),
             "malicious file must not be created"
         );
+    }
+
+    #[tokio::test]
+    async fn reject_absolute_entry_paths() {
+        // zip 9 strips leading roots and drive prefixes in enclosed_name(),
+        // so absolute names are rejected before normalization.
+        for name in [
+            "/evil.txt",
+            "\\evil.txt",
+            "C:/evil.txt",
+            "C:\\evil.txt",
+            "c:evil.txt",
+        ] {
+            let file = raw_zip(name.as_bytes(), b"malicious content");
+            let dest = tempfile::tempdir().unwrap();
+            let result = extract_zip(file.path(), dest.path()).await;
+            let err = result.expect_err(name).to_string();
+            assert!(err.contains("zip-slip"), "{name}: {err}");
+            assert!(
+                !dest.path().join("evil.txt").exists(),
+                "{name} was extracted"
+            );
+        }
     }
 
     #[tokio::test]
