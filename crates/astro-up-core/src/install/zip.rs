@@ -55,7 +55,7 @@ fn extract_zip_sync(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, Cor
                 io::ErrorKind::InvalidData,
                 format!(
                     "zip-slip: rejected unsafe path in archive: {}",
-                    entry.name()
+                    entry.name().as_deref().unwrap_or("<invalid name>")
                 ),
             ))
         })?;
