@@ -1123,13 +1123,15 @@ mod tests {
     /// A downloader that succeeds immediately, returning a cached path.
     struct SuccessDownloader;
     impl crate::traits::Downloader for SuccessDownloader {
-        async fn download(
+        fn download(
             &self,
             _request: &crate::download::DownloadRequest,
             _cancel_token: tokio_util::sync::CancellationToken,
-        ) -> Result<crate::download::DownloadResult, CoreError> {
-            Ok(crate::download::DownloadResult::Cached {
-                path: std::path::PathBuf::from("/tmp/fake-installer.exe"),
+        ) -> impl Future<Output = Result<crate::download::DownloadResult, CoreError>> {
+            std::future::ready({
+                Ok(crate::download::DownloadResult::Cached {
+                    path: std::path::PathBuf::from("/tmp/fake-installer.exe"),
+                })
             })
         }
     }
@@ -1137,17 +1139,17 @@ mod tests {
     /// An installer that succeeds immediately.
     struct SuccessInstaller;
     impl crate::traits::Installer for SuccessInstaller {
-        async fn install(
+        fn install(
             &self,
             _request: &crate::install::types::InstallRequest,
-        ) -> Result<crate::install::types::InstallResult, CoreError> {
-            Ok(crate::install::types::InstallResult::Success { path: None })
+        ) -> impl Future<Output = Result<crate::install::types::InstallResult, CoreError>> {
+            std::future::ready({ Ok(crate::install::types::InstallResult::Success { path: None }) })
         }
-        async fn uninstall(
+        fn uninstall(
             &self,
             _request: &crate::install::types::UninstallRequest,
-        ) -> Result<(), CoreError> {
-            Ok(())
+        ) -> impl Future<Output = Result<(), CoreError>> {
+            std::future::ready({ Ok(()) })
         }
         fn supports(&self, _method: &crate::types::InstallMethod) -> bool {
             true
@@ -1157,17 +1159,17 @@ mod tests {
     /// An installer that reports cancellation.
     struct CancellingInstaller;
     impl crate::traits::Installer for CancellingInstaller {
-        async fn install(
+        fn install(
             &self,
             _request: &crate::install::types::InstallRequest,
-        ) -> Result<crate::install::types::InstallResult, CoreError> {
-            Ok(crate::install::types::InstallResult::Cancelled)
+        ) -> impl Future<Output = Result<crate::install::types::InstallResult, CoreError>> {
+            std::future::ready({ Ok(crate::install::types::InstallResult::Cancelled) })
         }
-        async fn uninstall(
+        fn uninstall(
             &self,
             _request: &crate::install::types::UninstallRequest,
-        ) -> Result<(), CoreError> {
-            Ok(())
+        ) -> impl Future<Output = Result<(), CoreError>> {
+            std::future::ready({ Ok(()) })
         }
         fn supports(&self, _method: &crate::types::InstallMethod) -> bool {
             true

@@ -81,5 +81,8 @@ fn store_reset_all() {
     store.set("a", "1").unwrap();
     store.set("b", "2").unwrap();
     store.reset_all().unwrap();
-    assert!(store.list().unwrap().is_empty());
+    assert_eq!(
+        store.list().unwrap(),
+        [] as [(std::string::String, std::string::String); 0]
+    );
 }

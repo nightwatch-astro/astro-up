@@ -112,7 +112,7 @@ mod reader_tests {
     fn search_by_name() {
         let reader = open_fixture();
         let results = reader.search("NINA").unwrap();
-        assert!(!results.is_empty());
+        assert_ne!(results, [] as [astro_up_core::catalog::SearchResult; 0]);
         assert_eq!(results[0].package.id.as_ref(), "nina");
     }
 
@@ -120,7 +120,7 @@ mod reader_tests {
     fn search_by_description_keyword() {
         let reader = open_fixture();
         let results = reader.search("autoguiding").unwrap();
-        assert!(!results.is_empty());
+        assert_ne!(results, [] as [astro_up_core::catalog::SearchResult; 0]);
         assert_eq!(results[0].package.id.as_ref(), "phd2");
     }
 
@@ -137,7 +137,7 @@ mod reader_tests {
     fn search_empty_result() {
         let reader = open_fixture();
         let results = reader.search("zzzznonexistent").unwrap();
-        assert!(results.is_empty());
+        assert_eq!(results, [] as [astro_up_core::catalog::SearchResult; 0]);
     }
 
     #[test]

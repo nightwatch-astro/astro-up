@@ -65,24 +65,32 @@ impl LedgerStore for MockLedgerStore {
 
 struct SuccessDownloader;
 impl Downloader for SuccessDownloader {
-    async fn download(
+    fn download(
         &self,
         _request: &DownloadRequest,
         _cancel_token: CancellationToken,
-    ) -> Result<DownloadResult, CoreError> {
-        Ok(DownloadResult::Cached {
-            path: PathBuf::from("/tmp/fake-installer.exe"),
+    ) -> impl Future<Output = Result<DownloadResult, CoreError>> {
+        std::future::ready({
+            Ok(DownloadResult::Cached {
+                path: PathBuf::from("/tmp/fake-installer.exe"),
+            })
         })
     }
 }
 
 struct SuccessInstaller;
 impl Installer for SuccessInstaller {
-    async fn install(&self, _request: &InstallRequest) -> Result<InstallResult, CoreError> {
-        Ok(InstallResult::Success { path: None })
+    fn install(
+        &self,
+        _request: &InstallRequest,
+    ) -> impl Future<Output = Result<InstallResult, CoreError>> {
+        std::future::ready({ Ok(InstallResult::Success { path: None }) })
     }
-    async fn uninstall(&self, _request: &UninstallRequest) -> Result<(), CoreError> {
-        Ok(())
+    fn uninstall(
+        &self,
+        _request: &UninstallRequest,
+    ) -> impl Future<Output = Result<(), CoreError>> {
+        std::future::ready({ Ok(()) })
     }
     fn supports(&self, _method: &InstallMethod) -> bool {
         true
@@ -92,14 +100,22 @@ impl Installer for SuccessInstaller {
 /// An installer that always fails with an error.
 struct FailingInstaller;
 impl Installer for FailingInstaller {
-    async fn install(&self, _request: &InstallRequest) -> Result<InstallResult, CoreError> {
-        Err(CoreError::InstallerFailed {
-            exit_code: 1,
-            response: astro_up_core::types::KnownExitCode::ContactSupport,
+    fn install(
+        &self,
+        _request: &InstallRequest,
+    ) -> impl Future<Output = Result<InstallResult, CoreError>> {
+        std::future::ready({
+            Err(CoreError::InstallerFailed {
+                exit_code: 1,
+                response: astro_up_core::types::KnownExitCode::ContactSupport,
+            })
         })
     }
-    async fn uninstall(&self, _request: &UninstallRequest) -> Result<(), CoreError> {
-        Ok(())
+    fn uninstall(
+        &self,
+        _request: &UninstallRequest,
+    ) -> impl Future<Output = Result<(), CoreError>> {
+        std::future::ready({ Ok(()) })
     }
     fn supports(&self, _method: &InstallMethod) -> bool {
         true
@@ -108,64 +124,88 @@ impl Installer for FailingInstaller {
 
 struct MockBackupManager;
 impl BackupManager for MockBackupManager {
-    async fn backup(&self, _request: &BackupRequest) -> Result<BackupMetadata, CoreError> {
-        Ok(BackupMetadata {
-            package_id: String::new(),
-            version: Version::parse("0.0.0"),
-            created_at: chrono::Utc::now(),
-            paths: vec![],
-            file_count: 0,
-            total_size: 0,
-            excluded_files: vec![],
-            file_hashes: HashMap::new(),
+    fn backup(
+        &self,
+        _request: &BackupRequest,
+    ) -> impl Future<Output = Result<BackupMetadata, CoreError>> {
+        std::future::ready({
+            Ok(BackupMetadata {
+                package_id: String::new(),
+                version: Version::parse("0.0.0"),
+                created_at: chrono::Utc::now(),
+                paths: vec![],
+                file_count: 0,
+                total_size: 0,
+                excluded_files: vec![],
+                file_hashes: HashMap::new(),
+            })
         })
     }
-    async fn restore(&self, _request: &RestoreRequest) -> Result<(), CoreError> {
-        Ok(())
+    fn restore(&self, _request: &RestoreRequest) -> impl Future<Output = Result<(), CoreError>> {
+        std::future::ready({ Ok(()) })
     }
-    async fn restore_preview(
+    fn restore_preview(
         &self,
         _archive_path: &std::path::Path,
-    ) -> Result<FileChangeSummary, CoreError> {
-        Ok(FileChangeSummary::default())
+    ) -> impl Future<Output = Result<FileChangeSummary, CoreError>> {
+        std::future::ready({ Ok(FileChangeSummary::default()) })
     }
-    async fn list(&self, _package_id: &str) -> Result<Vec<BackupListEntry>, CoreError> {
-        Ok(vec![])
+    fn list(
+        &self,
+        _package_id: &str,
+    ) -> impl Future<Output = Result<Vec<BackupListEntry>, CoreError>> {
+        std::future::ready({ Ok(vec![]) })
     }
-    async fn prune(&self, _package_id: &str, _keep: usize) -> Result<u32, CoreError> {
-        Ok(0)
+    fn prune(
+        &self,
+        _package_id: &str,
+        _keep: usize,
+    ) -> impl Future<Output = Result<u32, CoreError>> {
+        std::future::ready({ Ok(0) })
     }
 }
 
 /// A backup manager that returns a real backup path.
 struct BackupWithPathManager;
 impl BackupManager for BackupWithPathManager {
-    async fn backup(&self, request: &BackupRequest) -> Result<BackupMetadata, CoreError> {
-        Ok(BackupMetadata {
-            package_id: request.package_id.clone(),
-            version: request.version.clone(),
-            created_at: chrono::Utc::now(),
-            paths: vec![PathBuf::from("/tmp/backups/config-backup.zip")],
-            file_count: 3,
-            total_size: 1024,
-            excluded_files: vec![],
-            file_hashes: HashMap::new(),
+    fn backup(
+        &self,
+        request: &BackupRequest,
+    ) -> impl Future<Output = Result<BackupMetadata, CoreError>> {
+        std::future::ready({
+            Ok(BackupMetadata {
+                package_id: request.package_id.clone(),
+                version: request.version.clone(),
+                created_at: chrono::Utc::now(),
+                paths: vec![PathBuf::from("/tmp/backups/config-backup.zip")],
+                file_count: 3,
+                total_size: 1024,
+                excluded_files: vec![],
+                file_hashes: HashMap::new(),
+            })
         })
     }
-    async fn restore(&self, _request: &RestoreRequest) -> Result<(), CoreError> {
-        Ok(())
+    fn restore(&self, _request: &RestoreRequest) -> impl Future<Output = Result<(), CoreError>> {
+        std::future::ready({ Ok(()) })
     }
-    async fn restore_preview(
+    fn restore_preview(
         &self,
         _archive_path: &std::path::Path,
-    ) -> Result<FileChangeSummary, CoreError> {
-        Ok(FileChangeSummary::default())
+    ) -> impl Future<Output = Result<FileChangeSummary, CoreError>> {
+        std::future::ready({ Ok(FileChangeSummary::default()) })
     }
-    async fn list(&self, _package_id: &str) -> Result<Vec<BackupListEntry>, CoreError> {
-        Ok(vec![])
+    fn list(
+        &self,
+        _package_id: &str,
+    ) -> impl Future<Output = Result<Vec<BackupListEntry>, CoreError>> {
+        std::future::ready({ Ok(vec![]) })
     }
-    async fn prune(&self, _package_id: &str, _keep: usize) -> Result<u32, CoreError> {
-        Ok(0)
+    fn prune(
+        &self,
+        _package_id: &str,
+        _keep: usize,
+    ) -> impl Future<Output = Result<u32, CoreError>> {
+        std::future::ready({ Ok(0) })
     }
 }
 

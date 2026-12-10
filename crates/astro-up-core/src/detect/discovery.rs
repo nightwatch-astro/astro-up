@@ -286,11 +286,11 @@ impl DiscoveryScanner {
     }
 
     #[cfg(not(windows))]
-    async fn probe_registry(
+    fn probe_registry(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     // T005: PE discovery probe
@@ -453,81 +453,85 @@ impl DiscoveryScanner {
     }
 
     #[cfg(not(windows))]
-    async fn probe_pe_files(
+    fn probe_pe_files(
         &self,
         _software: &Software,
         _registry_candidates: &[DiscoveryCandidate],
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     // T006: Remaining probes — file_exists, config_file, ascom, wmi, driver_store
 
-    async fn probe_file_exists(
+    fn probe_file_exists(
         &self,
         software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        let mut candidates = Vec::new();
-        let mut probed = Vec::new();
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({
+            let mut candidates = Vec::new();
+            let mut probed = Vec::new();
 
-        // Check common locations for the package executable
-        let name = &software.name;
-        let slug = &software.slug;
-        let patterns = [
-            format!("{{program_files}}\\{name}\\{slug}.exe"),
-            format!("{{program_files}}\\{name}\\{name}.exe"),
-            format!("{{program_files_x86}}\\{name}\\{slug}.exe"),
-            format!("{{local_app_data}}\\{name}\\{slug}.exe"),
-        ];
+            // Check common locations for the package executable
+            let name = &software.name;
+            let slug = &software.slug;
+            let patterns = [
+                format!("{{program_files}}\\{name}\\{slug}.exe"),
+                format!("{{program_files}}\\{name}\\{name}.exe"),
+                format!("{{program_files_x86}}\\{name}\\{slug}.exe"),
+                format!("{{local_app_data}}\\{name}\\{slug}.exe"),
+            ];
 
-        for pattern in &patterns {
-            let Some(expanded) = self.resolver.expand(pattern) else {
-                continue;
-            };
-            let exists = std::path::Path::new(&expanded).exists();
-            probed.push(ProbedLocation {
-                method: DetectionMethod::FileExists,
-                location: expanded.clone(),
-                result: if exists { "found" } else { "not_found" }.into(),
-            });
-
-            if exists {
-                let tokenized = self.resolver.tokenize(&expanded);
-                candidates.push(DiscoveryCandidate {
+            for pattern in &patterns {
+                let Some(expanded) = self.resolver.expand(pattern) else {
+                    continue;
+                };
+                let exists = std::path::Path::new(&expanded).exists();
+                probed.push(ProbedLocation {
                     method: DetectionMethod::FileExists,
-                    config: DetectionConfig {
-                        method: DetectionMethod::FileExists,
-                        file_path: Some(tokenized),
-                        registry_key: None,
-                        registry_value: None,
-                        version_regex: None,
-                        product_code: None,
-                        upgrade_code: None,
-                        inf_provider: None,
-                        device_class: None,
-                        inf_name: None,
-                        fallback: None,
-                    },
-                    confidence: DiscoveryConfidence::Medium,
-                    version: None,
-                    install_path: Some(expanded),
-                    display_name: None,
-                    registry_key_name: None,
+                    location: expanded.clone(),
+                    result: if exists { "found" } else { "not_found" }.into(),
                 });
-            }
-        }
 
-        (candidates, probed)
+                if exists {
+                    let tokenized = self.resolver.tokenize(&expanded);
+                    candidates.push(DiscoveryCandidate {
+                        method: DetectionMethod::FileExists,
+                        config: DetectionConfig {
+                            method: DetectionMethod::FileExists,
+                            file_path: Some(tokenized),
+                            registry_key: None,
+                            registry_value: None,
+                            version_regex: None,
+                            product_code: None,
+                            upgrade_code: None,
+                            inf_provider: None,
+                            device_class: None,
+                            inf_name: None,
+                            fallback: None,
+                        },
+                        confidence: DiscoveryConfidence::Medium,
+                        version: None,
+                        install_path: Some(expanded),
+                        display_name: None,
+                        registry_key_name: None,
+                    });
+                }
+            }
+
+            (candidates, probed)
+        })
     }
 
-    async fn probe_config_file(
+    fn probe_config_file(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        // ConfigFile detection requires knowing the config path and version regex.
-        // Discovery can't infer these — they must be provided in the manifest.
-        // No-op for blind discovery.
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({
+            // ConfigFile detection requires knowing the config path and version regex.
+            // Discovery can't infer these — they must be provided in the manifest.
+            // No-op for blind discovery.
+            (vec![], vec![])
+        })
     }
 
     #[cfg(windows)]
@@ -610,11 +614,11 @@ impl DiscoveryScanner {
     }
 
     #[cfg(not(windows))]
-    async fn probe_ascom(
+    fn probe_ascom(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     #[cfg(windows)]
@@ -730,11 +734,11 @@ impl DiscoveryScanner {
     }
 
     #[cfg(not(windows))]
-    async fn probe_wmi(
+    fn probe_wmi(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     #[cfg(windows)]
@@ -750,11 +754,11 @@ impl DiscoveryScanner {
     }
 
     #[cfg(not(windows))]
-    async fn probe_driver_store(
+    fn probe_driver_store(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 }
 

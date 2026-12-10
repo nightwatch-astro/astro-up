@@ -193,28 +193,28 @@ mod tests {
     fn exe_no_defaults() {
         let config = config_for(InstallMethod::Exe);
         let switches = resolve_switches(&config);
-        assert!(switches.is_empty());
+        assert_eq!(switches.len(), 0, "{switches:?}");
     }
 
     #[test]
     fn zip_no_defaults() {
         let config = config_for(InstallMethod::Zip);
         let switches = resolve_switches(&config);
-        assert!(switches.is_empty());
+        assert_eq!(switches.len(), 0, "{switches:?}");
     }
 
     #[test]
     fn portable_no_defaults() {
         let config = config_for(InstallMethod::Portable);
         let switches = resolve_switches(&config);
-        assert!(switches.is_empty());
+        assert_eq!(switches.len(), 0, "{switches:?}");
     }
 
     #[test]
     fn download_only_no_defaults() {
         let config = config_for(InstallMethod::DownloadOnly);
         let switches = resolve_switches(&config);
-        assert!(switches.is_empty());
+        assert_eq!(switches.len(), 0, "{switches:?}");
     }
 
     #[test]
@@ -244,7 +244,7 @@ mod tests {
             custom: vec![],
         });
         let switches = resolve_switches(&config);
-        assert!(switches.is_empty());
+        assert_eq!(switches.len(), 0, "{switches:?}");
     }
 
     #[test]
