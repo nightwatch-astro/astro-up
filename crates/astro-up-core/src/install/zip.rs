@@ -49,17 +49,7 @@ fn extract_zip_sync(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, Cor
             .by_index(i)
             .map_err(|e| CoreError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
 
-        // zip 9's enclosed_name() strips leading roots and drive prefixes
-        // instead of rejecting them, so check the raw name first.
-        if entry.name().is_ok_and(|name| is_absolute_entry_name(&name)) {
-            return Err(CoreError::Io(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "zip-slip: rejected absolute path in archive: {}",
-                    entry.name().as_deref().unwrap_or("<invalid name>")
-                ),
-            )));
-        }
+        reject_absolute_entry(&entry)?;
 
         // Zip-slip protection: enclosed_name() returns None for unsafe paths
         let safe_path = entry.enclosed_name().ok_or_else(|| {
@@ -106,6 +96,19 @@ fn extract_zip_sync(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, Cor
 /// Detects if all entries share a single common root directory.
 ///
 /// Returns `Some(prefix)` if a single root is detected, `None` otherwise.
+/// Rejects an entry whose raw name has a root or drive prefix. zip 9's
+/// `enclosed_name()` strips these instead of returning `None`, so the raw name
+/// is checked first.
+fn reject_absolute_entry<R: io::Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<(), CoreError> {
+    match entry.name() {
+        Ok(name) if is_absolute_entry_name(&name) => Err(CoreError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("zip-slip: rejected absolute path in archive: {name}"),
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// True for an entry name with a root (`/`, `\`) or a drive prefix (`C:`).
 fn is_absolute_entry_name(name: &str) -> bool {
     let bytes = name.as_bytes();
@@ -124,7 +127,9 @@ fn detect_single_root(
             .by_index(i)
             .map_err(|e| CoreError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
 
-        // An unsafe path is caught during extraction.
+        // Reject before anything is written. Other unsafe paths are caught
+        // during extraction.
+        reject_absolute_entry(&entry)?;
         let Some(safe_path) = entry.enclosed_name() else {
             continue;
         };
