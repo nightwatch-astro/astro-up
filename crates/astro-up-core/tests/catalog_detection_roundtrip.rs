@@ -333,7 +333,7 @@ fn list_all_with_detection_populates_config() {
     );
     assert!(install.elevation.is_none()); // elevation = 0 → None
     let switches = install.switches.as_ref().expect("switches should exist");
-    assert!(!switches.silent.is_empty());
+    assert_ne!(switches.silent, [] as [std::string::String; 0]);
 }
 
 #[test]

@@ -176,7 +176,7 @@ async fn show_outdated(state: &CliState, mode: &OutputMode) -> Result<()> {
                     outdated.push(Row {
                         id: entry.package_id.clone(),
                         installed: entry.version.to_string(),
-                        latest: latest.version.clone(),
+                        latest: latest.version,
                     });
                 }
             }

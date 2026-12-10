@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn nonexistent_process_returns_empty_vec() {
         let result = check_processes_running("__astro_up_nonexistent_process_42__");
-        assert!(result.is_empty());
+        assert_eq!(result.len(), 0, "{result:?}");
     }
 
     #[test]

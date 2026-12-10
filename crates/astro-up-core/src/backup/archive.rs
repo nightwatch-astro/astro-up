@@ -299,8 +299,7 @@ fn restore_sync(archive_path: &Path, path_filter: Option<&str>) -> Result<(), Co
         let has_match = (0..archive.len()).any(|i| {
             archive
                 .by_index(i)
-                .ok()
-                .is_some_and(|e| Path::new(e.name()).starts_with(filter_path))
+                .is_ok_and(|e| Path::new(e.name()).starts_with(filter_path))
         });
         if !has_match {
             let available: Vec<String> = dir_names.clone();

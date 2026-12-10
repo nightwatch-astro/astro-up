@@ -156,141 +156,143 @@ impl DiscoveryScanner {
 
     // T004: Registry discovery probe
     #[cfg(windows)]
-    async fn probe_registry(
+    fn probe_registry(
         &self,
         software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        use winreg::RegKey;
-        use winreg::enums::{
-            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
-        };
-
-        let mut candidates = Vec::new();
-        let mut probed = Vec::new();
-
-        let search_name = software.name.to_lowercase();
-        let search_id = software.id.as_ref().to_lowercase();
-
-        let search_paths: &[(winreg::HKEY, u32, &str)] = &[
-            (
-                HKEY_LOCAL_MACHINE,
-                KEY_READ | KEY_WOW64_64KEY,
-                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-            ),
-            (
-                HKEY_LOCAL_MACHINE,
-                KEY_READ | KEY_WOW64_32KEY,
-                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-            ),
-            (
-                HKEY_CURRENT_USER,
-                KEY_READ,
-                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-            ),
-        ];
-
-        for (hive, flags, path) in search_paths {
-            let root = RegKey::predef(*hive);
-            let Ok(uninstall_key) = root.open_subkey_with_flags(path, *flags) else {
-                probed.push(ProbedLocation {
-                    method: DetectionMethod::Registry,
-                    location: path.to_string(),
-                    result: "not_found".into(),
-                });
-                continue;
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({
+            use winreg::RegKey;
+            use winreg::enums::{
+                HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
             };
 
-            // Determine the hive prefix string for absolute registry key paths
-            let hive_prefix = if *hive == HKEY_LOCAL_MACHINE {
-                r"HKEY_LOCAL_MACHINE\"
-            } else {
-                r"HKEY_CURRENT_USER\"
-            };
+            let mut candidates = Vec::new();
+            let mut probed = Vec::new();
 
-            for subkey_name in uninstall_key.enum_keys().flatten() {
-                let Ok(subkey) = uninstall_key.open_subkey(&subkey_name) else {
+            let search_name = software.name.to_lowercase();
+            let search_id = software.id.as_ref().to_lowercase();
+
+            let search_paths: &[(winreg::HKEY, u32, &str)] = &[
+                (
+                    HKEY_LOCAL_MACHINE,
+                    KEY_READ | KEY_WOW64_64KEY,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                ),
+                (
+                    HKEY_LOCAL_MACHINE,
+                    KEY_READ | KEY_WOW64_32KEY,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                ),
+                (
+                    HKEY_CURRENT_USER,
+                    KEY_READ,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                ),
+            ];
+
+            for (hive, flags, path) in search_paths {
+                let root = RegKey::predef(*hive);
+                let Ok(uninstall_key) = root.open_subkey_with_flags(path, *flags) else {
+                    probed.push(ProbedLocation {
+                        method: DetectionMethod::Registry,
+                        location: path.to_string(),
+                        result: "not_found".into(),
+                    });
                     continue;
                 };
 
-                let display_name: String = subkey.get_value("DisplayName").unwrap_or_default();
-                if display_name.is_empty() {
-                    continue;
-                }
+                // Determine the hive prefix string for absolute registry key paths
+                let hive_prefix = if *hive == HKEY_LOCAL_MACHINE {
+                    r"HKEY_LOCAL_MACHINE\"
+                } else {
+                    r"HKEY_CURRENT_USER\"
+                };
 
-                let display_lower = display_name.to_lowercase();
+                for subkey_name in uninstall_key.enum_keys().flatten() {
+                    let Ok(subkey) = uninstall_key.open_subkey(&subkey_name) else {
+                        continue;
+                    };
 
-                // Match: manifest name (primary), package ID (fallback)
-                let matched =
-                    display_lower.contains(&search_name) || display_lower.contains(&search_id);
+                    let display_name: String = subkey.get_value("DisplayName").unwrap_or_default();
+                    if display_name.is_empty() {
+                        continue;
+                    }
 
-                let location = format!("{path}\\{subkey_name}");
-                probed.push(ProbedLocation {
-                    method: DetectionMethod::Registry,
-                    location: location.clone(),
-                    result: if matched { "found" } else { "not_found" }.into(),
-                });
+                    let display_lower = display_name.to_lowercase();
 
-                if !matched {
-                    continue;
-                }
+                    // Match: manifest name (primary), package ID (fallback)
+                    let matched =
+                        display_lower.contains(&search_name) || display_lower.contains(&search_id);
 
-                let version_str: Option<String> = subkey
+                    let location = format!("{path}\\{subkey_name}");
+                    probed.push(ProbedLocation {
+                        method: DetectionMethod::Registry,
+                        location,
+                        result: if matched { "found" } else { "not_found" }.into(),
+                    });
+
+                    if !matched {
+                        continue;
+                    }
+
+                    let version_str: Option<String> = subkey
                     .get_value::<String, _>("DisplayVersion")
                     .inspect_err(|e| trace!(method = "registry", field = "DisplayVersion", error = %e, "swallowed registry read error"))
                     .ok()
                     .filter(|s| !s.trim().is_empty());
-                let install_location: Option<String> = subkey
+                    let install_location: Option<String> = subkey
                     .get_value::<String, _>("InstallLocation")
                     .inspect_err(|e| trace!(method = "registry", field = "InstallLocation", error = %e, "swallowed registry read error"))
                     .ok()
                     .filter(|s| !s.trim().is_empty());
 
-                let version = version_str.as_deref().map(|s| Version::parse(s.trim()));
-                let confidence = if version.is_some() {
-                    DiscoveryConfidence::High
-                } else {
-                    DiscoveryConfidence::Medium
-                };
+                    let version = version_str.as_deref().map(|s| Version::parse(s.trim()));
+                    let confidence = if version.is_some() {
+                        DiscoveryConfidence::High
+                    } else {
+                        DiscoveryConfidence::Medium
+                    };
 
-                // Build absolute registry key path (e.g., HKEY_LOCAL_MACHINE\SOFTWARE\...\NINA 2_is1)
-                // registry::detect() requires this prefix to select the correct hive.
-                let absolute_key = format!(
-                    r"{hive_prefix}SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{subkey_name}"
-                );
+                    // Build absolute registry key path (e.g., HKEY_LOCAL_MACHINE\SOFTWARE\...\NINA 2_is1)
+                    // registry::detect() requires this prefix to select the correct hive.
+                    let absolute_key = format!(
+                        r"{hive_prefix}SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{subkey_name}"
+                    );
 
-                candidates.push(DiscoveryCandidate {
-                    method: DetectionMethod::Registry,
-                    config: DetectionConfig {
+                    candidates.push(DiscoveryCandidate {
                         method: DetectionMethod::Registry,
-                        registry_key: Some(absolute_key),
-                        registry_value: Some("DisplayVersion".into()),
-                        file_path: None,
-                        version_regex: None,
-                        product_code: None,
-                        upgrade_code: None,
-                        inf_provider: None,
-                        device_class: None,
-                        inf_name: None,
-                        fallback: None,
-                    },
-                    confidence,
-                    version,
-                    install_path: install_location.map(|s| s.trim().to_string()),
-                    display_name: Some(display_name),
-                    registry_key_name: Some(subkey_name),
-                });
+                        config: DetectionConfig {
+                            method: DetectionMethod::Registry,
+                            registry_key: Some(absolute_key),
+                            registry_value: Some("DisplayVersion".into()),
+                            file_path: None,
+                            version_regex: None,
+                            product_code: None,
+                            upgrade_code: None,
+                            inf_provider: None,
+                            device_class: None,
+                            inf_name: None,
+                            fallback: None,
+                        },
+                        confidence,
+                        version,
+                        install_path: install_location.map(|s| s.trim().to_string()),
+                        display_name: Some(display_name),
+                        registry_key_name: Some(subkey_name),
+                    });
+                }
             }
-        }
 
-        (candidates, probed)
+            (candidates, probed)
+        })
     }
 
     #[cfg(not(windows))]
-    async fn probe_registry(
+    fn probe_registry(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     // T005: PE discovery probe
@@ -453,141 +455,54 @@ impl DiscoveryScanner {
     }
 
     #[cfg(not(windows))]
-    async fn probe_pe_files(
+    fn probe_pe_files(
         &self,
         _software: &Software,
         _registry_candidates: &[DiscoveryCandidate],
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     // T006: Remaining probes — file_exists, config_file, ascom, wmi, driver_store
 
-    async fn probe_file_exists(
+    fn probe_file_exists(
         &self,
         software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        let mut candidates = Vec::new();
-        let mut probed = Vec::new();
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({
+            let mut candidates = Vec::new();
+            let mut probed = Vec::new();
 
-        // Check common locations for the package executable
-        let name = &software.name;
-        let slug = &software.slug;
-        let patterns = [
-            format!("{{program_files}}\\{name}\\{slug}.exe"),
-            format!("{{program_files}}\\{name}\\{name}.exe"),
-            format!("{{program_files_x86}}\\{name}\\{slug}.exe"),
-            format!("{{local_app_data}}\\{name}\\{slug}.exe"),
-        ];
+            // Check common locations for the package executable
+            let name = &software.name;
+            let slug = &software.slug;
+            let patterns = [
+                format!("{{program_files}}\\{name}\\{slug}.exe"),
+                format!("{{program_files}}\\{name}\\{name}.exe"),
+                format!("{{program_files_x86}}\\{name}\\{slug}.exe"),
+                format!("{{local_app_data}}\\{name}\\{slug}.exe"),
+            ];
 
-        for pattern in &patterns {
-            let Some(expanded) = self.resolver.expand(pattern) else {
-                continue;
-            };
-            let exists = std::path::Path::new(&expanded).exists();
-            probed.push(ProbedLocation {
-                method: DetectionMethod::FileExists,
-                location: expanded.clone(),
-                result: if exists { "found" } else { "not_found" }.into(),
-            });
-
-            if exists {
-                let tokenized = self.resolver.tokenize(&expanded);
-                candidates.push(DiscoveryCandidate {
-                    method: DetectionMethod::FileExists,
-                    config: DetectionConfig {
-                        method: DetectionMethod::FileExists,
-                        file_path: Some(tokenized),
-                        registry_key: None,
-                        registry_value: None,
-                        version_regex: None,
-                        product_code: None,
-                        upgrade_code: None,
-                        inf_provider: None,
-                        device_class: None,
-                        inf_name: None,
-                        fallback: None,
-                    },
-                    confidence: DiscoveryConfidence::Medium,
-                    version: None,
-                    install_path: Some(expanded),
-                    display_name: None,
-                    registry_key_name: None,
-                });
-            }
-        }
-
-        (candidates, probed)
-    }
-
-    async fn probe_config_file(
-        &self,
-        _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        // ConfigFile detection requires knowing the config path and version regex.
-        // Discovery can't infer these — they must be provided in the manifest.
-        // No-op for blind discovery.
-        (vec![], vec![])
-    }
-
-    #[cfg(windows)]
-    async fn probe_ascom(
-        &self,
-        software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        use winreg::RegKey;
-        use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
-
-        let mut candidates = Vec::new();
-        let mut probed = Vec::new();
-
-        let search_name = software.name.to_lowercase();
-
-        // ASCOM drivers register under HKLM\SOFTWARE\ASCOM\{DeviceType} Drivers
-        let device_types = [
-            "Camera",
-            "Telescope",
-            "Focuser",
-            "FilterWheel",
-            "Dome",
-            "Rotator",
-            "Switch",
-            "SafetyMonitor",
-            "ObservingConditions",
-        ];
-
-        let root = RegKey::predef(HKEY_LOCAL_MACHINE);
-        for device_type in device_types {
-            let path = format!(r"SOFTWARE\ASCOM\{device_type} Drivers");
-            let Ok(drivers_key) = root.open_subkey_with_flags(&path, KEY_READ) else {
-                continue;
-            };
-
-            for subkey_name in drivers_key.enum_keys().flatten() {
-                let Ok(subkey) = drivers_key.open_subkey(&subkey_name) else {
+            for pattern in &patterns {
+                let Some(expanded) = self.resolver.expand(pattern) else {
                     continue;
                 };
-
-                // Check if the driver name matches
-                let driver_name: String = subkey.get_value("").unwrap_or_default();
-                let matches = driver_name.to_lowercase().contains(&search_name)
-                    || subkey_name.to_lowercase().contains(&search_name);
-
-                let location = format!("{path}\\{subkey_name}");
+                let exists = std::path::Path::new(&expanded).exists();
                 probed.push(ProbedLocation {
-                    method: DetectionMethod::AscomProfile,
-                    location: location.clone(),
-                    result: if matches { "found" } else { "not_found" }.into(),
+                    method: DetectionMethod::FileExists,
+                    location: expanded.clone(),
+                    result: if exists { "found" } else { "not_found" }.into(),
                 });
 
-                if matches {
+                if exists {
+                    let tokenized = self.resolver.tokenize(&expanded);
                     candidates.push(DiscoveryCandidate {
-                        method: DetectionMethod::AscomProfile,
+                        method: DetectionMethod::FileExists,
                         config: DetectionConfig {
-                            method: DetectionMethod::AscomProfile,
-                            registry_key: Some(format!("{device_type} Drivers\\{subkey_name}")),
+                            method: DetectionMethod::FileExists,
+                            file_path: Some(tokenized),
+                            registry_key: None,
                             registry_value: None,
-                            file_path: None,
                             version_regex: None,
                             product_code: None,
                             upgrade_code: None,
@@ -596,25 +511,118 @@ impl DiscoveryScanner {
                             inf_name: None,
                             fallback: None,
                         },
-                        confidence: DiscoveryConfidence::Low,
+                        confidence: DiscoveryConfidence::Medium,
                         version: None,
-                        install_path: None,
-                        display_name: Some(driver_name),
-                        registry_key_name: Some(subkey_name),
+                        install_path: Some(expanded),
+                        display_name: None,
+                        registry_key_name: None,
                     });
                 }
             }
-        }
 
-        (candidates, probed)
+            (candidates, probed)
+        })
+    }
+
+    fn probe_config_file(
+        &self,
+        _software: &Software,
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({
+            // ConfigFile detection requires knowing the config path and version regex.
+            // Discovery can't infer these — they must be provided in the manifest.
+            // No-op for blind discovery.
+            (vec![], vec![])
+        })
+    }
+
+    #[cfg(windows)]
+    fn probe_ascom(
+        &self,
+        software: &Software,
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({
+            use winreg::RegKey;
+            use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+
+            let mut candidates = Vec::new();
+            let mut probed = Vec::new();
+
+            let search_name = software.name.to_lowercase();
+
+            // ASCOM drivers register under HKLM\SOFTWARE\ASCOM\{DeviceType} Drivers
+            let device_types = [
+                "Camera",
+                "Telescope",
+                "Focuser",
+                "FilterWheel",
+                "Dome",
+                "Rotator",
+                "Switch",
+                "SafetyMonitor",
+                "ObservingConditions",
+            ];
+
+            let root = RegKey::predef(HKEY_LOCAL_MACHINE);
+            for device_type in device_types {
+                let path = format!(r"SOFTWARE\ASCOM\{device_type} Drivers");
+                let Ok(drivers_key) = root.open_subkey_with_flags(&path, KEY_READ) else {
+                    continue;
+                };
+
+                for subkey_name in drivers_key.enum_keys().flatten() {
+                    let Ok(subkey) = drivers_key.open_subkey(&subkey_name) else {
+                        continue;
+                    };
+
+                    // Check if the driver name matches
+                    let driver_name: String = subkey.get_value("").unwrap_or_default();
+                    let matches = driver_name.to_lowercase().contains(&search_name)
+                        || subkey_name.to_lowercase().contains(&search_name);
+
+                    let location = format!("{path}\\{subkey_name}");
+                    probed.push(ProbedLocation {
+                        method: DetectionMethod::AscomProfile,
+                        location,
+                        result: if matches { "found" } else { "not_found" }.into(),
+                    });
+
+                    if matches {
+                        candidates.push(DiscoveryCandidate {
+                            method: DetectionMethod::AscomProfile,
+                            config: DetectionConfig {
+                                method: DetectionMethod::AscomProfile,
+                                registry_key: Some(format!("{device_type} Drivers\\{subkey_name}")),
+                                registry_value: None,
+                                file_path: None,
+                                version_regex: None,
+                                product_code: None,
+                                upgrade_code: None,
+                                inf_provider: None,
+                                device_class: None,
+                                inf_name: None,
+                                fallback: None,
+                            },
+                            confidence: DiscoveryConfidence::Low,
+                            version: None,
+                            install_path: None,
+                            display_name: Some(driver_name),
+                            registry_key_name: Some(subkey_name),
+                        });
+                    }
+                }
+            }
+
+            (candidates, probed)
+        })
     }
 
     #[cfg(not(windows))]
-    async fn probe_ascom(
+    fn probe_ascom(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     #[cfg(windows)]
@@ -708,8 +716,8 @@ impl DiscoveryScanner {
                 config: DetectionConfig {
                     method: DetectionMethod::Wmi,
                     inf_provider: Some(provider.to_string()),
-                    device_class: device_class.clone(),
-                    inf_name: inf_name.clone(),
+                    device_class,
+                    inf_name,
                     registry_key: None,
                     registry_value: None,
                     file_path: None,
@@ -730,31 +738,33 @@ impl DiscoveryScanner {
     }
 
     #[cfg(not(windows))]
-    async fn probe_wmi(
+    fn probe_wmi(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 
     #[cfg(windows)]
-    async fn probe_driver_store(
+    fn probe_driver_store(
         &self,
         software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        // DriverStore detection uses WMI backend with InfName filter.
-        // Discovery delegates to probe_wmi which already captures InfName.
-        // No separate probe needed — WMI results with InfName are sufficient.
-        let _ = software;
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({
+            // DriverStore detection uses WMI backend with InfName filter.
+            // Discovery delegates to probe_wmi which already captures InfName.
+            // No separate probe needed — WMI results with InfName are sufficient.
+            let _ = software;
+            (vec![], vec![])
+        })
     }
 
     #[cfg(not(windows))]
-    async fn probe_driver_store(
+    fn probe_driver_store(
         &self,
         _software: &Software,
-    ) -> (Vec<DiscoveryCandidate>, Vec<ProbedLocation>) {
-        (vec![], vec![])
+    ) -> impl Future<Output = (Vec<DiscoveryCandidate>, Vec<ProbedLocation>)> {
+        std::future::ready({ (vec![], vec![]) })
     }
 }
 

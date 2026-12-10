@@ -584,6 +584,6 @@ mod tests {
     #[test]
     fn get_version_returns_nonempty() {
         let v = get_version();
-        assert!(!v.is_empty());
+        assert_ne!(v.len(), 0, "{v:?}");
     }
 }

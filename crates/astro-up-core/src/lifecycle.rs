@@ -149,7 +149,7 @@ impl LifecycleRunner {
         let mut discovered_config = None;
 
         // Phase 1: Download
-        let download_result = Self::run_download(&software, &version_str, options).await;
+        let download_result = Self::run_download(&software, &version_str, options);
         let download_ok = matches!(download_result.status, PhaseStatus::Pass);
         let download_path = if download_ok {
             download_result.logs.first().cloned().map(PathBuf::from)
@@ -188,19 +188,18 @@ impl LifecycleRunner {
             // Full lifecycle: install → detect → verify → uninstall → verify-removal
 
             // Phase 2: Install
-            let install_result =
-                Self::run_install(&software, download_path.as_deref(), options).await;
+            let install_result = Self::run_install(&software, download_path.as_deref(), options);
             let install_ok = matches!(install_result.status, PhaseStatus::Pass);
             phases.push(install_result);
 
             if install_ok {
                 // Phase 3: WMI snapshot — capture how the OS sees this package
                 let (wmi_phase, wmi_snap) =
-                    Self::run_wmi_snapshot(&software.name, &software.aliases).await;
+                    Self::run_wmi_snapshot(&software.name, &software.aliases);
                 phases.push(wmi_phase);
 
                 // Phase 4: File search — verify Windows Search finds the EXE
-                let search_phase = Self::run_file_search(&software.detection).await;
+                let search_phase = Self::run_file_search(&software.detection);
                 phases.push(search_phase);
 
                 // Phase 5: Detect
@@ -331,7 +330,7 @@ impl LifecycleRunner {
     /// invoke `DownloadManager` directly. The GitHub Actions workflow handles actual
     /// binary downloads on Windows runners using the resolved URL. This method sets up
     /// phase tracking and returns the URL as the first log entry for downstream phases.
-    async fn run_download(
+    fn run_download(
         software: &Software,
         version: &str,
         _options: &LifecycleOptions,
@@ -370,7 +369,7 @@ impl LifecycleRunner {
     /// runs the actual installer binary on Windows runners via the CLI. This method
     /// provides phase tracking structure — on non-Windows it returns `Skipped`, on
     /// Windows it returns `Pass` to allow the subsequent detection/verify phases to run.
-    async fn run_install(
+    fn run_install(
         _software: &Software,
         _download_path: Option<&Path>,
         _options: &LifecycleOptions,
@@ -408,7 +407,7 @@ impl LifecycleRunner {
     ///
     /// This data is used to enrich the manifest with exact `program_id` and
     /// `match_name` values for reliable detection without fuzzy matching.
-    async fn run_wmi_snapshot(
+    fn run_wmi_snapshot(
         package_name: &str,
         aliases: &[String],
     ) -> (PhaseResult, Option<WmiSnapshot>) {
@@ -478,7 +477,7 @@ impl LifecycleRunner {
     /// Extracts the filename from the detection config's `file_path` template
     /// and queries the Windows Search index. This validates the search-based
     /// file discovery path used by PE detection.
-    async fn run_file_search(detection: &Option<DetectionConfig>) -> PhaseResult {
+    fn run_file_search(detection: &Option<DetectionConfig>) -> PhaseResult {
         let start = Instant::now();
 
         let Some(config) = detection else {
@@ -644,6 +643,8 @@ impl LifecycleRunner {
         }
     }
 
+    // Awaits only on Windows; elsewhere it returns a skipped phase.
+    #[cfg_attr(not(windows), allow(clippy::unused_async_trait_impl))]
     async fn run_uninstall(package_id: &str) -> PhaseResult {
         let start = Instant::now();
 

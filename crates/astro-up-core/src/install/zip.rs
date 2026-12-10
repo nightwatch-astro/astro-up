@@ -67,7 +67,7 @@ fn extract_zip_sync(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, Cor
                 .unwrap_or(&safe_path)
                 .to_path_buf()
         } else {
-            safe_path.to_path_buf()
+            safe_path
         };
 
         // Skip empty relative paths (the root directory entry itself)
@@ -105,9 +105,9 @@ fn detect_single_root(
             .by_index(i)
             .map_err(|e| CoreError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))?;
 
-        let safe_path = match entry.enclosed_name() {
-            Some(p) => p.to_path_buf(),
-            None => continue, // Will be caught during extraction
+        // An unsafe path is caught during extraction.
+        let Some(safe_path) = entry.enclosed_name() else {
+            continue;
         };
 
         // Get the first component
