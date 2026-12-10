@@ -93,9 +93,6 @@ fn extract_zip_sync(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf, Cor
     Ok(dest_dir.to_path_buf())
 }
 
-/// Detects if all entries share a single common root directory.
-///
-/// Returns `Some(prefix)` if a single root is detected, `None` otherwise.
 /// Rejects an entry whose raw name has a root or drive prefix. zip 9's
 /// `enclosed_name()` strips these instead of returning `None`, so the raw name
 /// is checked first.
@@ -116,6 +113,9 @@ fn is_absolute_entry_name(name: &str) -> bool {
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
+/// Detects if all entries share a single common root directory.
+///
+/// Returns `Some(prefix)` if a single root is detected, `None` otherwise.
 fn detect_single_root(
     archive: &mut zip::ZipArchive<fs::File>,
 ) -> Result<Option<PathBuf>, CoreError> {
