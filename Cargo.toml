@@ -100,3 +100,4 @@ astro-up-core = { path = "crates/astro-up-core" }
 insta = { version = "1", features = ["json", "toml", "redactions"] }
 pretty_assertions = "1"
 rstest = "0.26"
+# pool probe
