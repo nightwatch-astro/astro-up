@@ -82,7 +82,7 @@ jobs:
     strategy:
       matrix:
         package: ${{ fromJson(needs.prepare.outputs.matrix) }}
-      max-parallel: 20
+      max-parallel: 4
       fail-fast: false
 
     env:
