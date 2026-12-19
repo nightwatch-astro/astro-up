@@ -187,7 +187,9 @@ jobs:
           install-dirs: '["frontend"]'
       # working-directory, not `pnpm --dir`: corepack picks the pnpm version from the working directory,
       # and the repository root has no package.json.
-      - run: pnpm lint
+      - name: Lint
+        if: ${{ github.event_name == 'pull_request' }}
+        run: pnpm lint
         working-directory: frontend
       - uses: srobroek/ci-workflows/actions/test@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
         with:
