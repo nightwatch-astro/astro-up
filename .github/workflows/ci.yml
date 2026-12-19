@@ -161,12 +161,16 @@ jobs:
         with:
           tools: node@22
           install-dirs: '["frontend"]'
-      - run: pnpm --dir frontend lint
+      # working-directory, not `pnpm --dir`: corepack picks the pnpm version from the working directory,
+      # and the repository root has no package.json.
+      - run: pnpm lint
+        working-directory: frontend
       - uses: srobroek/ci-workflows/actions/test@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
         with:
           runner: vitest
           working-directory: frontend
-      - run: pnpm --dir frontend build
+      - run: pnpm build
+        working-directory: frontend
 
   # Local job: the Windows leg builds the Tauri crate, which needs a dummy sidecar file before
   # cargo runs. It stays hosted: no pool runner is Windows. Its sccache saves from pull requests
