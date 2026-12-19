@@ -55,3 +55,9 @@ build-sidecar:
 lint:
     cargo clippy --workspace -- -D warnings
     cd frontend && pnpm lint
+
+# CI: formatting and clippy for the crates that build on Linux (the GUI crate needs Windows).
+# Called by the shared lint workflow (`recipe: ci-lint-rust`).
+ci-lint-rust:
+    cargo fmt --all -- --check
+    cargo clippy -p astro-up-core -p astro-up-cli --all-targets -- -D warnings
