@@ -11,6 +11,11 @@ on:
 
 permissions: {}
 
+# A slow older build must not deploy after a newer one. The deploy job holds its own `pages` lock.
+concurrency:
+  group: docs-build
+  cancel-in-progress: false
+
 jobs:
   # Local job: the VitePress build has no shared block. It uploads the Pages artifact.
   build:
@@ -18,7 +23,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pages: write # configure-pages reads and may enable the site
+      pages: read # configure-pages reads the site settings
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

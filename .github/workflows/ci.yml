@@ -7,9 +7,9 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    # edited: a retitled PR runs pr-title again. ready_for_review: a draft runs nothing and
-    # ci-gate fails on it.
-    types: [opened, edited, synchronize, reopened, ready_for_review]
+    # edited: a retitled PR runs pr-title again. A draft runs no jobs and ci-gate fails on it;
+    # converted_to_draft and ready_for_review start a run so the gate follows the PR state.
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
 
 permissions: {}
@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 jobs:
-  # The plan: one boolean per gated job. A pull request runs a job when its paths changed.
-  # The merge queue runs every job. ci-gate accepts a skipped job only when the plan left it out.
+  # The plan: one boolean per gated job. A job runs when its paths changed, on every event.
+  # ci-gate accepts a skipped job only when the plan left it out.
   changes:
     name: Detect Changes
     if: ${{ github.event.pull_request.draft != true }}
@@ -33,8 +33,10 @@ jobs:
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: filter
-        if: ${{ github.event_name == 'pull_request' }}
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
@@ -58,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           all=false
-          if [ "$EVENT" != pull_request ] || [ "$CI_FILES" = true ]; then all=true; fi
+          if [ "$CI_FILES" = true ]; then all=true; fi
           run_crates=false
           if [ "$all" = true ] || [ "$CRATES" = true ]; then run_crates=true; fi
           run_frontend=false
@@ -167,7 +169,8 @@ jobs:
       - run: pnpm --dir frontend build
 
   # Local job: the Windows leg builds the Tauri crate, which needs a dummy sidecar file before
-  # cargo runs. It stays hosted: no pool runner is Windows.
+  # cargo runs. It stays hosted: no pool runner is Windows. Its sccache saves from pull requests
+  # on purpose: no run on main warms the cache. grp-v2.18 decides on a shared Windows cache policy.
   windows-unit:
     name: Windows Unit Tests
     needs: changes
