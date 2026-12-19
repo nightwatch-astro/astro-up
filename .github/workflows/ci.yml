@@ -1,39 +1,43 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
+# Pool routing is best-effort: when the pool is busy or unreachable, a routed job runs on
+# ubuntu-latest instead. The required check is "ci-gate / verdict". The gate never needs a selector.
 name: CI
 
 on:
   pull_request:
     branches: [main]
+    # edited: a retitled PR runs pr-title again. A draft runs no jobs and ci-gate fails on it;
+    # converted_to_draft and ready_for_review start a run so the gate follows the PR state.
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
+
+permissions: {}
 
 concurrency:
   group: ci-${{ github.ref }}
   # Never cancel a merge-queue run: the queue drops runs it no longer needs.
   cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
-permissions:
-  contents: read
-  pull-requests: read
-
 jobs:
-  semantic-pr:
-    name: Semantic PR Title
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    steps:
-      - uses: amannn/action-semantic-pull-request@v6
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+  # The plan: one boolean per gated job. A job runs when its paths changed, on every event.
+  # ci-gate accepts a skipped job only when the plan left it out.
   changes:
     name: Detect Changes
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      crates: ${{ steps.filter.outputs.crates }}
-      frontend: ${{ steps.filter.outputs.frontend }}
+      plan: ${{ steps.plan.outputs.plan }}
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: dorny/paths-filter@v4
-        id: filter
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
             crates:
@@ -42,91 +46,158 @@ jobs:
               - 'Cargo.lock'
             frontend:
               - 'frontend/**'
+            ci:
+              - '.github/workflows/ci.yml'
+              - 'Justfile'
+              - 'rust-toolchain.toml'
+              - '.config/nextest.toml'
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          CRATES: ${{ steps.filter.outputs.crates }}
+          FRONTEND: ${{ steps.filter.outputs.frontend }}
+          CI_FILES: ${{ steps.filter.outputs.ci }}
+        run: |
+          set -euo pipefail
+          all=false
+          if [ "$CI_FILES" = true ]; then all=true; fi
+          run_crates=false
+          if [ "$all" = true ] || [ "$CRATES" = true ]; then run_crates=true; fi
+          run_frontend=false
+          if [ "$all" = true ] || [ "$FRONTEND" = true ]; then run_frontend=true; fi
+          is_pr=false
+          if [ "$EVENT" = pull_request ]; then is_pr=true; fi
+          plan=$(jq -nc --argjson crates "$run_crates" --argjson frontend "$run_frontend" --argjson pr "$is_pr" \
+            '{"pr-title": $pr, lint: $crates, rust: $crates, frontend: $frontend,
+              "windows-unit": $crates, "windows-integration": $crates}')
+          echo "plan: $plan"
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
 
-  # Picks the runner for the heavy Linux build/test job. Best-effort: a selected
-  # idle runner is not reserved, and any failure here falls back to GitHub-hosted.
-  # The gate (ci-ok) never depends on this job.
-  select-runner:
-    name: Select runner
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  # One selector per heavy job (lint and the Linux tests), and one for the light class
+  # (the frontend). A failed selector falls back to ubuntu-latest. Drafts select nothing.
+  select-lint:
+    if: ${{ github.event.pull_request.draft != true }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     permissions: {}
-    outputs:
-      runs-on: ${{ steps.select.outputs.runs-on }}
-    steps:
-      - id: select
-        continue-on-error: true
-        uses: meabed/select-runner@3ca913ac6067da12e02b01cf4b522178f258bf29 # v3.0.0
-        with:
-          app-client-id: Iv23liL0O77mmlrJuQgw
-          app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-          # Heavy class: the org lists online pool-x86-large runners (4 CPU / 8 GB).
-          labels: self-hosted, linux, x64, pool-x86-large
-          fallback: ubuntu-latest
-          min-idle: 1
+    with:
+      class: heavy
+      min-idle: 1 # one call per heavy job: lint
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
-  # Fast path: core + cli on Linux (~30s). Catches fmt, clippy, and
-  # cross-platform unit tests without waiting for a Windows runner.
-  # Routed to the self-hosted pool when a runner is idle; the pool image has no
-  # rustup, so the toolchain steps below install everything this job needs.
-  check-rust:
-    name: Rust Checks
-    needs: [changes, select-runner]
-    if: ${{ !cancelled() && needs.changes.outputs.crates == 'true' }}
-    runs-on: ${{ fromJSON(needs.select-runner.outputs.runs-on || '"ubuntu-latest"') }}
-    env:
-      CARGO_INCREMENTAL: 0
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: "sccache"
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: mozilla-actions/sccache-action@v0.0.11
-      - uses: taiki-e/install-action@nextest
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy -p astro-up-core -p astro-up-cli --all-targets -- -D warnings
-      - run: cargo nextest run -p astro-up-core -p astro-up-cli
+  select-rust:
+    if: ${{ github.event.pull_request.draft != true }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: heavy
+      min-idle: 1 # one call per heavy job: rust
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
-  check-frontend:
-    name: Frontend Checks
+  select-light:
+    if: ${{ github.event.pull_request.draft != true }}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      class: light
+      min-idle: 1 # one call for the light jobs: frontend
+    secrets:
+      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+
+  pr-title:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: pnpm/action-setup@v6.1.1
-        with:
-          package_json_file: frontend/package.json
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-      - run: pnpm --dir frontend install --frozen-lockfile
-      - run: pnpm --dir frontend lint
-      - run: pnpm --dir frontend test
-      - run: pnpm --dir frontend build
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['pr-title'] }}
+    uses: srobroek/ci-workflows/.github/workflows/pr-title.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
 
-  # Windows unit tests — clippy + fast tests, no fixtures needed.
-  # Runs in parallel with integration tests.
-  check-windows-unit:
+  # Fast path on Linux: fmt and clippy for the crates that build without the Windows-only GUI.
+  # The recipe is in the Justfile.
+  lint:
+    name: Rust Lint
+    needs: [changes, select-lint]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
+    uses: srobroek/ci-workflows/.github/workflows/lint.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions:
+      contents: read
+    with:
+      languages: '["rust"]'
+      # The repository's own hooks run clippy and the tests for the whole workspace, which needs
+      # the Windows GUI: skip prek and run the recipe only.
+      parts: '["lang"]'
+      recipe: ci-lint-rust
+      runs-on: ${{ needs.select-lint.outputs.runs-on || '"ubuntu-latest"' }}
+      timeout-minutes: 30
+
+  rust:
+    name: Rust Tests
+    needs: [changes, select-rust]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).rust }}
+    uses: srobroek/ci-workflows/.github/workflows/test.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions:
+      contents: read
+    with:
+      runner: nextest
+      # Core and the CLI: the GUI crate and the app binary build on Windows only.
+      args: -p astro-up-core -p astro-up-cli
+      setup: '{"tools": "rust@stable"}'
+      runs-on: ${{ needs.select-rust.outputs.runs-on || '"ubuntu-latest"' }}
+
+  # Local job: the Vue scripts (ESLint, vue-tsc, vite) have no shared block. It still uses
+  # setup-ci for the toolchain, the pnpm store and the install.
+  frontend:
+    name: Frontend Checks
+    needs: [changes, select-light]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).frontend }}
+    runs-on: ${{ fromJSON(needs.select-light.outputs.runs-on || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: srobroek/ci-workflows/actions/setup-ci@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+        with:
+          tools: node@22
+          install-dirs: '["frontend"]'
+      # working-directory, not `pnpm --dir`: corepack picks the pnpm version from the working directory,
+      # and the repository root has no package.json.
+      - run: pnpm lint
+        working-directory: frontend
+      - uses: srobroek/ci-workflows/actions/test@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+        with:
+          runner: vitest
+          working-directory: frontend
+      - run: pnpm build
+        working-directory: frontend
+
+  # Local job: the Windows leg builds the Tauri crate, which needs a dummy sidecar file before
+  # cargo runs. It stays hosted: no pool runner is Windows. Its sccache saves from pull requests
+  # on purpose: no run on main warms the cache. grp-v2.18 decides on a shared Windows cache policy.
+  windows-unit:
     name: Windows Unit Tests
     needs: changes
-    if: needs.changes.outputs.crates == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['windows-unit'] }}
     runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
     env:
       CARGO_INCREMENTAL: 0
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: "sccache"
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
-      - uses: mozilla-actions/sccache-action@v0.0.11
-      - uses: taiki-e/install-action@nextest
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: nextest
       - name: Create dummy sidecar for Tauri build.rs validation
         shell: bash
         run: |
@@ -136,22 +207,28 @@ jobs:
       - name: Run unit tests
         run: cargo nextest run --workspace --lib --bins --exclude astro-up
 
-  # Windows integration tests — spawns the binary, needs catalog fixture.
-  # Runs in parallel with unit tests on a separate runner.
-  check-windows-integration:
+  # Local job: it spawns the Windows binary and needs the catalog fixture (sqlite via choco).
+  windows-integration:
     name: Windows Integration Tests
     needs: changes
-    if: needs.changes.outputs.crates == 'true'
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['windows-integration'] }}
     runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
     env:
       CARGO_INCREMENTAL: 0
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: "sccache"
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: mozilla-actions/sccache-action@v0.0.11
-      - uses: taiki-e/install-action@nextest
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: nextest
       - name: Create dummy sidecar for Tauri build.rs validation
         shell: bash
         run: |
@@ -165,53 +242,11 @@ jobs:
       - name: Run integration tests
         run: cargo nextest run --workspace --test '*' --exclude astro-up
 
-  # Gate job: always runs, reports single required status.
-  # Branch protection should require only "CI OK". A job may be skipped only
-  # when the change filter did not select it; failed or cancelled jobs, and a
-  # failed filter, fail the gate. The runner selector is deliberately not a
-  # dependency.
-  ci-ok:
-    name: CI OK
-    if: always()
-    needs: [changes, check-rust, check-frontend, check-windows-unit, check-windows-integration]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Evaluate results
-        env:
-          CHANGES: ${{ needs.changes.result }}
-          CRATES_CHANGED: ${{ needs.changes.outputs.crates }}
-          FRONTEND_CHANGED: ${{ needs.changes.outputs.frontend }}
-          RUST: ${{ needs.check-rust.result }}
-          FRONTEND: ${{ needs.check-frontend.result }}
-          WIN_UNIT: ${{ needs.check-windows-unit.result }}
-          WIN_INTEGRATION: ${{ needs.check-windows-integration.result }}
-        run: |
-          status=0
-          if [ "$CHANGES" != "success" ]; then
-            echo "::error::changes: $CHANGES"
-            status=1
-          fi
-          # gate <job> <result> <changed-output>
-          gate() {
-            case "$2" in
-              success) ;;
-              skipped)
-                if [ "$3" = "true" ]; then
-                  echo "::error::$1 was skipped although its paths changed"
-                  status=1
-                fi
-                ;;
-              *)
-                echo "::error::$1: $2"
-                status=1
-                ;;
-            esac
-          }
-          gate check-rust "$RUST" "$CRATES_CHANGED"
-          gate check-frontend "$FRONTEND" "$FRONTEND_CHANGED"
-          gate check-windows-unit "$WIN_UNIT" "$CRATES_CHANGED"
-          gate check-windows-integration "$WIN_INTEGRATION" "$CRATES_CHANGED"
-          if [ "$status" -eq 0 ]; then
-            echo "All required checks passed, or were skipped because their paths did not change"
-          fi
-          exit "$status"
+  ci-gate:
+    if: ${{ always() }}
+    needs: [changes, pr-title, lint, rust, frontend, windows-unit, windows-integration]
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions: {}
+    with:
+      needs: ${{ toJSON(needs) }}
+      plan: ${{ needs.changes.outputs.plan }}

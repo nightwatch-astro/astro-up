@@ -1,3 +1,4 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
 name: Release
 
 on:
@@ -5,77 +6,63 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release-please:
-    name: Release Please
+  # Local job: a guard against a race between two releases. It only warns.
+  tag-guard:
+    name: Verify manifest tag
     runs-on: ubuntu-latest
-    outputs:
-      releases_created: ${{ steps.release.outputs.releases_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
-      release_notes: ${{ steps.notes.outputs.combined }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify manifest tag exists
-        id: tag-check
         shell: bash
         run: |
           VERSION=$(jq -r '.["."]//"0.0.0"' .release-please-manifest.json)
           TAG="v${VERSION}"
           if git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
-            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
             echo "Tag ${TAG} exists — release-please can proceed safely"
           else
-            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Tag ${TAG} not found — this run may have been triggered before the previous release completed. Waiting 30s for tag propagation..."
             sleep 30
             git fetch --tags
             if git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
-              echo "tag_exists=true" >> "$GITHUB_OUTPUT"
               echo "Tag ${TAG} found after wait"
             else
               echo "::warning::Tag ${TAG} still not found after wait — release-please may generate incorrect changelog"
             fi
           fi
 
-      - name: Generate app token
-        id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+  release-please:
+    name: Release Please
+    needs: tag-guard
+    uses: srobroek/ci-workflows/.github/workflows/release-please.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+      bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+    secrets:
+      app-private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
-      - uses: googleapis/release-please-action@v5
-        id: release
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-
-      - name: Extract release notes
-        id: notes
-        if: steps.release.outputs.releases_created == 'true'
-        env:
-          BODY: ${{ steps.release.outputs.body }}
-        shell: bash
-        run: |
-          {
-            echo "combined<<NOTES_EOF"
-            echo "${BODY}"
-            echo "NOTES_EOF"
-          } >> "$GITHUB_OUTPUT"
-
+  # Local job: the Windows CLI, the Tauri sidecar, the updater key and the attestation have no
+  # shared block yet.
   build:
     name: Build Windows (CLI + Installer)
     needs: release-please
+    timeout-minutes: 60
     if: needs.release-please.outputs.releases_created == 'true'
     runs-on: windows-latest
     env:
@@ -86,11 +73,13 @@ jobs:
       id-token: write # OIDC identity that signs the attestation
       attestations: write # publish the attestation to this repo
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           targets: x86_64-pc-windows-msvc
-      - uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -132,7 +121,7 @@ jobs:
 
       - name: Build Tauri app
         id: tauri
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -142,7 +131,7 @@ jobs:
           tauriScript: cargo tauri
           tagName: ${{ needs.release-please.outputs.tag_name }}
           releaseName: ${{ needs.release-please.outputs.tag_name }}
-          releaseBody: ${{ needs.release-please.outputs.release_notes }}
+          releaseBody: ${{ needs.release-please.outputs.body }}
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
@@ -196,11 +185,15 @@ jobs:
         with:
           subject-path: ${{ steps.subjects.outputs.paths }}
 
+  # Local job: publishes the draft release, or deletes it and its tag when the build failed.
   publish-release:
     name: Publish Release
     needs: [release-please, build]
     if: always() && needs.release-please.outputs.releases_created == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # gh release edit and delete, and the tag ref delete
     steps:
       - name: Publish or cleanup draft release
         env:
