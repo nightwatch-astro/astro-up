@@ -9,8 +9,10 @@ on:
     branches: [main]
     # edited: a retitled PR runs pr-title again. A draft runs no jobs and ci-gate fails on it;
     # converted_to_draft and ready_for_review start a run so the gate follows the PR state.
-    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
+    # labeled: the ci:heavy label starts a run that includes the heavy tier.
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
   merge_group:
+  workflow_dispatch:
 
 permissions: {}
 
@@ -20,11 +22,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 jobs:
+  # Decides whether the heavy tier (docs/test-tiers.md) runs: on dispatch, the ci:heavy label
+  # and a release-please PR. The one heavy lane is hosted (Windows), so plan starts no selector.
+  # Pool routing for the other jobs stays with the per-job selectors below.
+  heavy-plan:
+    if: ${{ github.event.pull_request.draft != true }}
+    uses: srobroek/ci-workflows/.github/workflows/plan.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    permissions:
+      contents: read
+    with:
+      lanes: '{"lanes":{"heavy":{"tier":"heavy","class":"hosted"}}}'
+      bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+
   # The plan: one boolean per gated job. A job runs when its paths changed, on every event.
-  # ci-gate accepts a skipped job only when the plan left it out.
+  # The heavy job has no paths: heavy-plan decides it. ci-gate accepts a skipped job only when
+  # the plan left it out.
   changes:
     name: Detect Changes
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: heavy-plan
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -57,19 +73,27 @@ jobs:
           CRATES: ${{ steps.filter.outputs.crates }}
           FRONTEND: ${{ steps.filter.outputs.frontend }}
           CI_FILES: ${{ steps.filter.outputs.ci }}
+          HEAVY: ${{ needs.heavy-plan.outputs.heavy }}
+          HEAVY_PLAN: ${{ needs.heavy-plan.result }}
         run: |
           set -euo pipefail
+          # Fail closed: a failed heavy plan must not read as "no heavy tier".
+          if [ "$HEAVY_PLAN" != success ]; then echo "::error::heavy-plan ended $HEAVY_PLAN"; exit 1; fi
           all=false
           if [ "$CI_FILES" = true ]; then all=true; fi
           run_crates=false
           if [ "$all" = true ] || [ "$CRATES" = true ]; then run_crates=true; fi
           run_frontend=false
           if [ "$all" = true ] || [ "$FRONTEND" = true ]; then run_frontend=true; fi
+          # Lint and format run on PRs only (docs/test-tiers.md).
+          run_lint=$run_crates
+          if [ "$EVENT" != pull_request ]; then run_lint=false; fi
           is_pr=false
           if [ "$EVENT" = pull_request ]; then is_pr=true; fi
-          plan=$(jq -nc --argjson crates "$run_crates" --argjson frontend "$run_frontend" --argjson pr "$is_pr" \
-            '{"pr-title": $pr, lint: $crates, rust: $crates, frontend: $frontend,
-              "windows-unit": $crates, "windows-integration": $crates}')
+          plan=$(jq -nc --argjson crates "$run_crates" --argjson lint "$run_lint" --argjson frontend "$run_frontend" --argjson pr "$is_pr" \
+            --argjson heavy "$HEAVY" \
+            '{"pr-title": $pr, lint: $lint, rust: $crates, frontend: $frontend,
+              "windows-unit": $crates, heavy: $heavy}')
           echo "plan: $plan"
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
 
@@ -77,7 +101,7 @@ jobs:
   # (the frontend). A failed selector falls back to ubuntu-latest. Drafts select nothing.
   select-lint:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions: {}
     with:
       class: heavy
@@ -87,7 +111,7 @@ jobs:
 
   select-rust:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions: {}
     with:
       class: heavy
@@ -97,7 +121,7 @@ jobs:
 
   select-light:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions: {}
     with:
       class: light
@@ -108,7 +132,7 @@ jobs:
   pr-title:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['pr-title'] }}
-    uses: srobroek/ci-workflows/.github/workflows/pr-title.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/pr-title.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions: {}
 
   # Fast path on Linux: fmt and clippy for the crates that build without the Windows-only GUI.
@@ -117,7 +141,7 @@ jobs:
     name: Rust Lint
     needs: [changes, select-lint]
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
-    uses: srobroek/ci-workflows/.github/workflows/lint.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/lint.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions:
       contents: read
     with:
@@ -133,7 +157,7 @@ jobs:
     name: Rust Tests
     needs: [changes, select-rust]
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).rust }}
-    uses: srobroek/ci-workflows/.github/workflows/test.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/test.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions:
       contents: read
     with:
@@ -157,15 +181,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: srobroek/ci-workflows/actions/setup-ci@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+      - uses: srobroek/ci-workflows/actions/setup-ci@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
         with:
           tools: node@22
           install-dirs: '["frontend"]'
       # working-directory, not `pnpm --dir`: corepack picks the pnpm version from the working directory,
       # and the repository root has no package.json.
-      - run: pnpm lint
+      - name: Lint
+        if: ${{ github.event_name == 'pull_request' }}
+        run: pnpm lint
         working-directory: frontend
-      - uses: srobroek/ci-workflows/actions/test@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+      - uses: srobroek/ci-workflows/actions/test@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
         with:
           runner: vitest
           working-directory: frontend
@@ -203,49 +229,26 @@ jobs:
         run: |
           mkdir -p crates/astro-up-gui/binaries
           touch crates/astro-up-gui/binaries/astro-up-cli-x86_64-pc-windows-msvc.exe
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy
+        if: ${{ github.event_name == 'pull_request' }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run unit tests
         run: cargo nextest run --workspace --lib --bins --exclude astro-up
 
-  # Local job: it spawns the Windows binary and needs the catalog fixture (sqlite via choco).
-  windows-integration:
-    name: Windows Integration Tests
+  # The heavy tier: Windows Integration Tests (heavy.yml). It runs on dispatch, the ci:heavy label
+  # and a release PR, and nightly in nightly.yml. Any other run skips it, and ci-gate accepts the
+  # skip. rc-gate reads this job's gate ("heavy / heavy-gate") on a release PR.
+  heavy:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['windows-integration'] }}
-    runs-on: windows-latest
-    timeout-minutes: 45
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).heavy }}
+    uses: ./.github/workflows/heavy.yml
     permissions:
       contents: read
-    env:
-      CARGO_INCREMENTAL: 0
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: "sccache"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: nextest
-      - name: Create dummy sidecar for Tauri build.rs validation
-        shell: bash
-        run: |
-          mkdir -p crates/astro-up-gui/binaries
-          touch crates/astro-up-gui/binaries/astro-up-cli-x86_64-pc-windows-msvc.exe
-      - name: Build test fixture catalog
-        shell: bash
-        run: |
-          choco install sqlite -y --no-progress
-          sqlite3 crates/astro-up-cli/tests/fixtures/test-catalog.db < crates/astro-up-cli/tests/fixtures/build_catalog.sql
-      - name: Run integration tests
-        run: cargo nextest run --workspace --test '*' --exclude astro-up
 
   ci-gate:
     if: ${{ always() }}
-    needs: [changes, pr-title, lint, rust, frontend, windows-unit, windows-integration]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    needs: [changes, pr-title, lint, rust, frontend, windows-unit, heavy]
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
