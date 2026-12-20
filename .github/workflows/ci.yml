@@ -98,16 +98,16 @@ jobs:
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
 
   # One selector per heavy job (lint and the Linux tests), and one for the light class
-  # (the frontend). A failed selector falls back to ubuntu-latest. Drafts select nothing.
+  # (the frontend). Each heavy selector has its own job-key, so the two heavy jobs split
+  # independently (one key gives one answer per run). A failed selector falls back to
+  # ubuntu-latest. Drafts select nothing.
   select-lint:
     if: ${{ github.event.pull_request.draft != true }}
     uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions: {}
     with:
       class: heavy
-      min-idle: 1 # one call per heavy job: lint
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: select-lint
 
   select-rust:
     if: ${{ github.event.pull_request.draft != true }}
@@ -115,9 +115,7 @@ jobs:
     permissions: {}
     with:
       class: heavy
-      min-idle: 1 # one call per heavy job: rust
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: select-rust
 
   select-light:
     if: ${{ github.event.pull_request.draft != true }}
@@ -125,9 +123,6 @@ jobs:
     permissions: {}
     with:
       class: light
-      min-idle: 1 # one call for the light jobs: frontend
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
 
   pr-title:
     needs: changes
