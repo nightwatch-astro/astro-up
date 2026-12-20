@@ -205,6 +205,13 @@ jobs:
             gh release edit "${TAG}" --repo "${{ github.repository }}" --draft=false
             echo "Published release ${TAG}"
           else
+            # Immutable releases: a published release and its tag are permanent. Delete only
+            # a release that is still a draft.
+            IS_DRAFT="$(gh release view "${TAG}" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)"
+            if [ "${IS_DRAFT}" != "true" ]; then
+              echo "::error::Build failed (${BUILD_RESULT}) but release ${TAG} is already published; refusing to delete it"
+              exit 1
+            fi
             echo "Build failed (${BUILD_RESULT}) — deleting draft release ${TAG}"
             gh release delete "${TAG}" --repo "${{ github.repository }}" --yes
             gh api --method DELETE "/repos/${{ github.repository }}/git/refs/tags/${TAG}" || true
