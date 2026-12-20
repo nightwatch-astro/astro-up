@@ -185,7 +185,7 @@ jobs:
         with:
           subject-path: ${{ steps.subjects.outputs.paths }}
 
-  # Local job: publishes the draft release, or deletes it and its tag when the build failed.
+  # Local job: publishes the draft release, or fails and leaves the draft and tag in place when the build failed.
   publish-release:
     name: Publish Release
     needs: [release-please, build]
@@ -193,9 +193,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # gh release edit and delete, and the tag ref delete
+      contents: write # gh release edit
     steps:
-      - name: Publish or cleanup draft release
+      - name: Publish draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
@@ -205,9 +205,9 @@ jobs:
             gh release edit "${TAG}" --repo "${{ github.repository }}" --draft=false
             echo "Published release ${TAG}"
           else
-            echo "Build failed (${BUILD_RESULT}) — deleting draft release ${TAG}"
-            gh release delete "${TAG}" --repo "${{ github.repository }}" --yes
-            gh api --method DELETE "/repos/${{ github.repository }}/git/refs/tags/${TAG}" || true
-            echo "Cleaned up draft release and tag"
+            # Immutable releases: deleting a published release retires its tag name for good, and
+            # a draft check followed by a delete is racy. Delete nothing. The draft stays mutable,
+            # so re-running the failed jobs can upload the assets and publish it.
+            echo "::error::Build failed (${BUILD_RESULT}). No release or tag was deleted. Re-run the failed jobs if ${TAG} is still a draft. If it was published with missing or wrong assets, cut a new version."
             exit 1
           fi
