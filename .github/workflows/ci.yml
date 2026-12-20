@@ -27,7 +27,7 @@ jobs:
   # Pool routing for the other jobs stays with the per-job selectors below.
   heavy-plan:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: srobroek/ci-workflows/.github/workflows/plan.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/plan.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions:
       contents: read
     with:
@@ -101,7 +101,7 @@ jobs:
   # (the frontend). A failed selector falls back to ubuntu-latest. Drafts select nothing.
   select-lint:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions: {}
     with:
       class: heavy
@@ -111,7 +111,7 @@ jobs:
 
   select-rust:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions: {}
     with:
       class: heavy
@@ -121,7 +121,7 @@ jobs:
 
   select-light:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions: {}
     with:
       class: light
@@ -132,7 +132,7 @@ jobs:
   pr-title:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['pr-title'] }}
-    uses: srobroek/ci-workflows/.github/workflows/pr-title.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/pr-title.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions: {}
 
   # Fast path on Linux: fmt and clippy for the crates that build without the Windows-only GUI.
@@ -141,7 +141,7 @@ jobs:
     name: Rust Lint
     needs: [changes, select-lint]
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
-    uses: srobroek/ci-workflows/.github/workflows/lint.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/lint.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions:
       contents: read
     with:
@@ -157,7 +157,7 @@ jobs:
     name: Rust Tests
     needs: [changes, select-rust]
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).rust }}
-    uses: srobroek/ci-workflows/.github/workflows/test.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/test.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions:
       contents: read
     with:
@@ -181,7 +181,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: srobroek/ci-workflows/actions/setup-ci@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+      - uses: srobroek/ci-workflows/actions/setup-ci@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
         with:
           tools: node@22
           install-dirs: '["frontend"]'
@@ -191,7 +191,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         run: pnpm lint
         working-directory: frontend
-      - uses: srobroek/ci-workflows/actions/test@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+      - uses: srobroek/ci-workflows/actions/test@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
         with:
           runner: vitest
           working-directory: frontend
@@ -248,7 +248,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, pr-title, lint, rust, frontend, windows-unit, heavy]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@8aeb68ea667aff69bbf8be6d42bab298a31d6041 # v1.9.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
