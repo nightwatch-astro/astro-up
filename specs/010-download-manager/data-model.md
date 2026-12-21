@@ -68,7 +68,7 @@ Not exposed publicly. Used by the download loop for bandwidth control.
 | Field | Type | Description |
 |-------|------|-------------|
 | `max_bytes_per_sec` | `u64` | From config (0 = unlimited) |
-| `window` | `VecDeque<(Instant, u64)>` | Rolling 5-second window of (timestamp, bytes) pairs. It feeds the reported progress speed only. Pacing uses bytes since the stream started and elapsed time (`throttle_delay`). |
+| `window` | `VecDeque<(Instant, u64)>` | Rolling 5-second window of (timestamp, bytes) pairs. It feeds progress reporting (speed and estimated time remaining), not pacing. Pacing uses bytes since the stream started and elapsed time (`throttle_delay`). |
 
 ### PurgeConfig (from AppConfig)
 

@@ -121,7 +121,7 @@ Downloaded installers are kept after installation for potential offline re-insta
 - **FR-010**: System MUST follow HTTP redirects (up to 10 hops). If exceeded, report error.
 - **FR-011**: System MUST report download errors with the URL and HTTP status code
 - **FR-012**: System MUST support cancellation — stop downloading when the user cancels. The download manager itself enforces sequential downloads (one at a time); concurrent requests are queued or rejected.
-- **FR-013**: System MUST support configurable bandwidth throttling (bytes/sec, 0 = unlimited). The download loop works out how far ahead of the limit the transfer is (bytes since the stream started over elapsed time) and sleeps for that lead when it exceeds 1 ms. The 5-second rolling window only feeds the reported progress speed.
+- **FR-013**: System MUST support configurable bandwidth throttling (bytes/sec, 0 = unlimited). The download loop works out how far ahead of the limit the transfer is (bytes since the stream started over elapsed time) and sleeps for that lead when it exceeds 1 ms. The 5-second rolling window feeds progress reporting (speed and estimated time remaining), not pacing.
 - **FR-014**: System MUST retain downloaded installers after installation by default. Download directory is flat: `{download_dir}/{filename}`.
 - **FR-015**: System MUST support configurable auto-purge of installers older than N days (default: 30, 0 = disabled). Purge logic lives in the download manager module but is only invoked by the background service (spec 016).
 - **FR-016**: System MUST only run auto-purge when the application is active (background/tray mode). The download manager exposes a `purge()` method; the caller decides when to invoke it.
@@ -145,7 +145,7 @@ Downloaded installers are kept after installation for potential offline re-insta
 - **SC-002**: Hash verification adds less than 1 second overhead for files under 500MB
 - **SC-003**: Resume saves download time proportional to the already-downloaded portion
 - **SC-004**: Progress events are emitted at least once per second during active downloads
-- **SC-005**: Bandwidth throttling paces the download after each chunk: it sleeps for the lead over the limit (cumulative bytes over elapsed time) when that lead exceeds 1 ms. A gap of 1 ms or less is not slept. `throttle_delay` in `download/stream.rs` computes the sleep and is unit-tested. `tests/download_throttle_wiring.rs` checks that a configured limit reaches the download loop, with a 0.1 s lower-bound assertion.
+- **SC-005**: Bandwidth throttling paces the download after each chunk: it sleeps for the lead over the limit (cumulative bytes over elapsed time) when that lead exceeds about 1 ms. A gap of about 1 ms or less is not slept. The check uses floating-point seconds, so the cutoff is approximate. `throttle_delay` in `download/stream.rs` computes the sleep and is unit-tested. `tests/download_throttle_wiring.rs` checks that a configured limit reaches the download loop, with a nominal 0.1 s of pacing and an 80 ms asserted minimum.
 
   > **Amendment 2026-12-21 (owner decision 10:40Z):** SC-005 said "within 10% of the configured limit (measured as 5-second rolling average)". The check was a 5 s download of 500 KB. `download_throttle.rs` was deleted, and the pacing rule is now unit-tested through `throttle_delay`. A 0.1 s test in `download_throttle_wiring.rs` covers the wiring.
 

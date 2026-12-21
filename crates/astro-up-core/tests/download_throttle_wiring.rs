@@ -13,7 +13,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use astro_up_core::config::NetworkConfig;
-use astro_up_core::download::{DownloadManager, DownloadRequest};
+use astro_up_core::download::{DownloadManager, DownloadRequest, DownloadResult};
 
 /// A paused tokio clock cannot drive this test: the real loopback connection needs the
 /// connect timer to stay put. So the test pays about 0.1 s of real time and asserts only a
@@ -44,11 +44,18 @@ async fn a_configured_limit_makes_the_download_loop_wait() {
     };
 
     let start = Instant::now();
-    manager
+    let result = manager
         .download(&request, CancellationToken::new())
         .await
         .unwrap();
     let elapsed = start.elapsed();
+
+    match result {
+        DownloadResult::Success {
+            bytes_downloaded, ..
+        } => assert_eq!(bytes_downloaded, 2 * 1024),
+        other => panic!("expected Success, got {other:?}"),
+    }
 
     assert!(
         elapsed.as_millis() >= 80,
