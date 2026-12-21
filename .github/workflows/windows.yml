@@ -78,7 +78,10 @@ jobs:
           set -euo pipefail
           read -r -a scope <<<"$SCOPE"
           read -r -a tests <<<"$TESTS"
-          [ "${#tests[@]}" -gt 0 ] || tests=(--test '*')
+          # Explicit targets (a pull request that edits test files alone) may hold no runnable test, for
+          # example an #[ignore]d helper; nextest fails an empty run unless told otherwise. A run without
+          # targets is the full integration suite and stays strict.
+          if [ "${#tests[@]}" -gt 0 ]; then tests+=(--no-tests=pass); else tests=(--test '*'); fi
           case "$SUITE" in
             clippy) cargo clippy "${scope[@]}" --all-targets -- -D warnings ;;
             unit) cargo nextest run "${scope[@]}" --lib --bins ;;

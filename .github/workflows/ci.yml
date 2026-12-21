@@ -274,9 +274,12 @@ jobs:
             integration_tests=""
             # An edit confined to standalone test files of one package (crates/<package>/tests/<name>.rs)
             # runs those test targets alone: no unit tests, and no other integration target. A test
-            # file that cfg-gates the whole crate to Windows has no Linux test to run. A file in a
-            # subdirectory (a shared module), a deleted file or any other changed path keeps the
-            # package selection above.
+            # file that cfg-gates the whole crate to one OS has no test to run on the other, so that
+            # OS drops the target (and its lane, when nothing is left). A file in a subdirectory
+            # (a shared module), a deleted file or any other changed path keeps the package selection
+            # above. Explicit targets may hold no runnable test (an #[ignore]d helper), so the Linux
+            # scope passes --no-tests=pass and windows.yml does the same when it gets explicit targets;
+            # the full runs stay strict.
             standalone=false
             if [ "$diff_ok" = true ]; then
               standalone=true
@@ -294,7 +297,9 @@ jobs:
                     case "$file" in */*) standalone=false ;; esac
                     [ -f "$path" ] || standalone=false
                     if [ -z "$tpkg" ]; then tpkg=$pkg; elif [ "$tpkg" != "$pkg" ]; then standalone=false; fi
-                    win_tests="$win_tests --test ${file%.rs}"
+                    if ! grep -qE '^#!\[cfg\(not\((target_os = "windows"|windows)\)\)\]' "$path" 2>/dev/null; then
+                      win_tests="$win_tests --test ${file%.rs}"
+                    fi
                     if ! grep -qE '^#!\[cfg\((target_os = "windows"|windows)\)\]' "$path" 2>/dev/null; then
                       linux_tests="$linux_tests --test ${file%.rs}"
                     fi
@@ -308,10 +313,10 @@ jobs:
             fi
             if [ "$standalone" = true ]; then
               unit_on=false
-              integration_scope="-p $tpkg"
               integration_tests=${win_tests# }
+              if [ -n "$integration_tests" ]; then integration_scope="-p $tpkg"; else integration_scope=""; fi
               if [ -n "$linux_scope" ] && [ -n "$linux_tests" ]; then
-                linux_scope="-p $tpkg${linux_tests}"
+                linux_scope="-p $tpkg${linux_tests} --no-tests=pass"
               else
                 linux_scope=""
               fi
