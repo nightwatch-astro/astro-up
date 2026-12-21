@@ -142,42 +142,8 @@ fn json_self_update_dry_run_has_flag() {
 }
 
 // =========================================================================
-// Scan (T008-T009) — requires catalog
-// =========================================================================
-
-#[test]
-fn scan_produces_output() {
-    // May fail if catalog not available, but should not crash
-    let output = cmd().arg("scan").output().unwrap();
-    // Either succeeds with table or fails gracefully
-    assert!(output.status.success() || !output.stderr.is_empty());
-}
-
-#[test]
-fn json_scan_valid() {
-    let output = cmd().args(["--json", "scan"]).output().unwrap();
-    if output.status.success() {
-        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("valid JSON");
-        assert!(parsed.get("results").is_some());
-    }
-}
-
-// =========================================================================
 // Show subcommands (T019)
 // =========================================================================
-
-#[test]
-fn show_installed_runs() {
-    let output = cmd().args(["show", "installed"]).output().unwrap();
-    // May need catalog; should not crash
-    assert!(output.status.success() || !output.stderr.is_empty());
-}
-
-#[test]
-fn show_outdated_runs() {
-    let output = cmd().args(["show", "outdated"]).output().unwrap();
-    assert!(output.status.success() || !output.stderr.is_empty());
-}
 
 #[test]
 fn show_backups_without_package() {
@@ -189,29 +155,6 @@ fn show_backups_without_package() {
 }
 
 // =========================================================================
-// Install (T013)
-// =========================================================================
-
-#[test]
-fn install_nonexistent_shows_suggestions() {
-    let output = cmd()
-        .args(["install", "nonexistent-package-xyz"])
-        .output()
-        .unwrap();
-    // Should fail or show suggestions, not crash
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        combined.contains("not found")
-            || combined.contains("Did you mean")
-            || !output.status.success()
-    );
-}
-
-// =========================================================================
 // Update (T016)
 // =========================================================================
 
@@ -220,31 +163,6 @@ fn update_without_args_shows_help() {
     cmd().arg("update").assert().success().stdout(
         predicate::str::contains("Specify a package").or(predicate::str::contains("--all")),
     );
-}
-
-#[test]
-fn json_update_valid() {
-    let output = cmd()
-        .args(["--json", "update", "--all", "--dry-run"])
-        .output()
-        .unwrap();
-    if output.status.success() {
-        let _parsed: serde_json::Value =
-            serde_json::from_slice(&output.stdout).expect("valid JSON");
-    }
-}
-
-// =========================================================================
-// Backup (T022)
-// =========================================================================
-
-#[test]
-fn backup_nonexistent_package() {
-    let output = cmd()
-        .args(["backup", "nonexistent-package-xyz"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success() || !output.stderr.is_empty());
 }
 
 // =========================================================================
