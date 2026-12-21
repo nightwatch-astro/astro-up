@@ -1,7 +1,12 @@
-# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
 #
-# The heavy tier (T3): Windows Integration Tests. It runs on dispatch, the ci:heavy label, the
-# nightly schedule and the release PR, so an integration break blocks a release.
+# The heavy tier (T3): the full suite, every package and every test, on the exact head commit. It runs on
+# dispatch, the ci:heavy label, the nightly schedule and the release PR, so a break anywhere blocks a
+# release. heavy-gate needs every leg, so rc-gate's check of "heavy / heavy-gate" certifies the full suite.
+#
+# The nightly run (default branch) also saves the Cargo caches that pull requests restore: the Windows
+# legs here are the same workflow and the same cache keys that ci.yml uses. Routing is best-effort: every
+# job runs on a GitHub-hosted runner.
 name: heavy
 
 on:
@@ -10,45 +15,67 @@ on:
 permissions: {}
 
 jobs:
-  # Local job: it spawns the Windows binary and needs the catalog fixture (sqlite via choco).
-  windows-integration:
-    name: Windows Integration Tests
-    runs-on: windows-latest
-    timeout-minutes: 45
+  # Local job, not shared test.yml: on a PR it must test the head commit, which rc-gate compares, and
+  # test.yml checks out the merge commit.
+  linux:
+    name: Linux Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
-    env:
-      CARGO_INCREMENTAL: 0
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: "sccache"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # On a PR, test the head commit: rc-gate compares the head's tree, not the merge commit's.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: sjors-agentic/ci-workflows/actions/setup-ci@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
         with:
-          tool: nextest
-      - name: Create dummy sidecar for Tauri build.rs validation
-        shell: bash
-        run: |
-          mkdir -p crates/astro-up-gui/binaries
-          touch crates/astro-up-gui/binaries/astro-up-cli-x86_64-pc-windows-msvc.exe
-      - name: Build test fixture catalog
-        shell: bash
-        run: |
-          choco install sqlite -y --no-progress
-          sqlite3 crates/astro-up-cli/tests/fixtures/test-catalog.db < crates/astro-up-cli/tests/fixtures/build_catalog.sql
-      - name: Run integration tests
-        run: cargo nextest run --workspace --test '*' --exclude astro-up
+          tools: rust@stable
+          install: none
+          cargo-tools: cargo-nextest
+      # The GUI crate and the app binary build on Windows only.
+      - run: cargo nextest run -p astro-up-core -p astro-up-cli
+
+  frontend:
+    name: Frontend Checks
+    uses: ./.github/workflows/frontend.yml
+    permissions:
+      contents: read
+    with:
+      heavy-tier: true
+
+  windows-clippy:
+    name: Windows Clippy
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: clippy
+      heavy-tier: true
+
+  windows-unit:
+    name: Windows Unit Tests
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: unit
+      heavy-tier: true
+
+  windows-integration:
+    name: Windows Integration Tests
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: integration
+      heavy-tier: true
 
   # A plain job, not a call to ci-gate.yml: rc-gate looks for the job named "heavy / heavy-gate".
   heavy-gate:
     if: ${{ always() }}
-    needs: [windows-integration]
+    needs: [linux, frontend, windows-clippy, windows-unit, windows-integration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
