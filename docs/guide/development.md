@@ -5,7 +5,7 @@
 - **Rust** (stable, 2024 edition) — via [mise](https://mise.jdx.dev/) or [rustup](https://rustup.rs/)
 - **Node.js 22+** and **pnpm** — for the Vue frontend
 - **Tauri CLI**: `cargo install tauri-cli`
-- **just**: task runner — `cargo install just`
+- **Task**: task runner — see [taskfile.dev/installation](https://taskfile.dev/installation/)
 
 On Ubuntu (for CI/cross-compile), also install:
 ```sh
@@ -18,10 +18,10 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
 ```sh
 git clone git@github.com:nightwatch-astro/astro-up.git
 cd astro-up
-just setup     # Install frontend deps, verify toolchain
-just dev       # Start Tauri dev server (Vite + hot-reload)
-just test      # Rust + Vue tests
-just check     # All quality checks (matches CI)
+task setup     # Install frontend deps, verify toolchain
+task dev       # Start Tauri dev server (Vite + hot-reload)
+task test      # Rust + Vue tests
+task check     # All quality checks (matches CI)
 ```
 
 ## Project Structure
@@ -66,11 +66,11 @@ Never skip hooks (`--no-verify` is banned). If a hook fails, fix the issue.
 ## Build Commands
 
 ```sh
-just setup    # Install deps, verify toolchain
-just dev      # Tauri dev server with hot-reload
-just build    # Production Tauri build
-just test     # Rust + Vue tests
-just check    # All quality checks
-just fmt      # Auto-format Rust
-just lint     # Clippy + ESLint
+task setup    # Install deps, verify toolchain
+task dev      # Tauri dev server with hot-reload
+task build    # Production Tauri build
+task test     # Rust + Vue tests
+task check    # All quality checks
+task fmt      # Auto-format Rust
+task lint     # Clippy + ESLint
 ```

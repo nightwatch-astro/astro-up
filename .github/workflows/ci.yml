@@ -62,7 +62,7 @@ jobs:
               - 'frontend/**'
             ci:
               - '.github/workflows/ci.yml'
-              - 'Justfile'
+              - 'Taskfile.yml'
               - 'rust-toolchain.toml'
               - '.config/nextest.toml'
       - id: plan
@@ -102,21 +102,20 @@ jobs:
     permissions: {}
 
   # Fast path on Linux: fmt and clippy for the crates that build without the Windows-only GUI.
-  # The recipe is in the Justfile.
+  # The task is in Taskfile.yml.
   lint:
     name: Rust Lint
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
-    # Stays at v1.9.1: v3 lint.yml runs Task, and the repo has a Justfile only (needs Taskfile, grp-task).
-    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions:
       contents: read
     with:
       languages: '["rust"]'
       # The repository's own hooks run clippy and the tests for the whole workspace, which needs
-      # the Windows GUI: skip prek and run the recipe only.
+      # the Windows GUI: skip prek and run the task only.
       parts: '["lang"]'
-      recipe: ci-lint-rust
+      task: ci-lint-rust
       timeout-minutes: 30
 
   rust:
