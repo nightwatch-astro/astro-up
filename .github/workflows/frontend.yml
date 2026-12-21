@@ -1,0 +1,51 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
+# The Vue frontend: ESLint, vitest and the production build. Local workflow: the Vue scripts (ESLint,
+# vue-tsc, vite) have no shared block. It still uses setup-ci for the toolchain, the pnpm store and the
+# install, and actions/test for vitest. Routing is best-effort; the job runs on hosted ubuntu-latest.
+#
+# On a pull request vitest runs only the tests that the changed files reach (`--changed <base>`). The
+# merge queue and the heavy tier run every test.
+name: frontend
+
+on:
+  workflow_call:
+    inputs:
+      heavy-tier:
+        description: Run as part of the heavy tier. Every test runs, on the PR head that rc-gate certifies.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.heavy-tier && (github.event.pull_request.head.sha || github.sha) || '' }}
+          persist-credentials: false
+          # vitest --changed needs the base commit, so a plain pull request fetches the history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && !inputs.heavy-tier && '0' || '1' }}
+      - uses: sjors-agentic/ci-workflows/actions/setup-ci@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        with:
+          tools: node@22
+          install-dirs: '["frontend"]'
+      # working-directory, not `pnpm --dir`: corepack picks the pnpm version from the working directory,
+      # and the repository root has no package.json.
+      - name: Lint
+        if: ${{ github.event_name == 'pull_request' }}
+        run: pnpm lint
+        working-directory: frontend
+      - uses: sjors-agentic/ci-workflows/actions/test@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        with:
+          runner: vitest
+          working-directory: frontend
+          affected: ${{ inputs.heavy-tier && 'off' || 'auto' }}
+          heavy-tier: ${{ inputs.heavy-tier }}
+      - run: pnpm build
+        working-directory: frontend

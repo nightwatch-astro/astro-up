@@ -1,0 +1,76 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
+# One Windows suite of the workspace: clippy, the unit tests or the integration tests. ci.yml calls it
+# per lane and heavy.yml calls all three in full, so the nightly run (default branch) saves the same
+# Cargo cache that a pull request restores. setup-ci keys that cache by the job id (`windows`) and the
+# `cache-key` (the suite), and only trusted runs save it. Routing is best-effort: the hosted
+# windows-latest image is the only runner this repository uses for Windows.
+#
+# Local workflow, not a shared block: the Tauri crate needs a dummy sidecar file before cargo runs, and
+# the integration tests need the catalog fixture (sqlite through choco).
+name: windows
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: clippy, unit or integration.
+        type: string
+        required: true
+      scope:
+        description: 'Cargo package selection for clippy and unit, for example "-p astro-up-core" or "--workspace --exclude astro-up". The integration suite always runs the whole workspace.'
+        type: string
+        default: --workspace --exclude astro-up
+      heavy-tier:
+        description: Run as part of the heavy tier. On a pull request it tests the head commit, which rc-gate certifies, not the merge commit.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: ${{ inputs.suite }}
+      SCOPE: ${{ inputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.heavy-tier && (github.event.pull_request.head.sha || github.sha) || '' }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      # Cargo dependencies and target/ through rust-cache, nextest through taiki-e. No project install.
+      - uses: sjors-agentic/ci-workflows/actions/setup-ci@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        with:
+          install: none
+          cargo-tools: ${{ inputs.suite != 'clippy' && 'cargo-nextest' || '' }}
+          cache-key: ${{ inputs.suite }}
+      - name: Create dummy sidecar for Tauri build.rs validation
+        run: |
+          mkdir -p crates/astro-up-gui/binaries
+          touch crates/astro-up-gui/binaries/astro-up-cli-x86_64-pc-windows-msvc.exe
+      - name: Build test fixture catalog
+        if: ${{ inputs.suite == 'integration' }}
+        run: |
+          choco install sqlite -y --no-progress
+          sqlite3 crates/astro-up-cli/tests/fixtures/test-catalog.db < crates/astro-up-cli/tests/fixtures/build_catalog.sql
+      # SCOPE is a list of cargo arguments built by ci.yml from fixed package names, never user input.
+      - name: Run ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          read -r -a scope <<<"$SCOPE"
+          case "$SUITE" in
+            clippy) cargo clippy "${scope[@]}" --all-targets -- -D warnings ;;
+            unit) cargo nextest run "${scope[@]}" --lib --bins ;;
+            integration) cargo nextest run --workspace --exclude astro-up --test '*' ;;
+            *) echo "::error::suite must be clippy, unit or integration, not '$SUITE'"; exit 1 ;;
+          esac

@@ -1,6 +1,17 @@
-# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
 #
 # The required check is "ci-gate / verdict".
+#
+# Routing is best-effort: this is a public repository, so every job runs on a GitHub-hosted runner
+# (ubuntu-latest, or windows-latest for the Windows legs).
+#
+# What runs where (docs/test-tiers.md in sjors-agentic/ci-workflows):
+#   pull request  lint, Rust tests on Linux and Windows for the affected packages, Windows clippy,
+#                 frontend tests for the affected files
+#   merge queue   the full suite: every Rust package on Linux and Windows, the Windows integration
+#                 tests and the whole frontend
+#   heavy tier    heavy.yml: the full suite again, on the exact PR head (ci:heavy label, release PR,
+#                 dispatch) and nightly in nightly.yml, which also warms the Windows cache
 name: CI
 
 on:
@@ -21,83 +32,92 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 jobs:
-  # Decides whether the heavy tier (docs/test-tiers.md) runs: on dispatch, the ci:heavy label
-  # and a release-please PR.
-  heavy-plan:
-    if: ${{ github.event.pull_request.draft != true }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
-    permissions:
-      contents: read
-    with:
-      lanes: '{"lanes":{"heavy":{"tier":"heavy"}}}'
-      bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}
-
-  # The plan: one boolean per gated job. A job runs when its paths changed, on every event.
-  # The heavy job has no paths: heavy-plan decides it. ci-gate accepts a skipped job only when
-  # the plan left it out.
+  # The planner, in one job: plan (which lanes run on this event and tier, from .github/ci-lanes.yml),
+  # then the Rust packages a pull request touches, then the lanes narrowed to them. Only a pull request
+  # selects packages; every other event runs everything its tiers hold.
   changes:
     name: Detect Changes
-    needs: heavy-plan
-    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+      lanes: ${{ steps.select.outputs.lanes }}
+      linux-scope: ${{ steps.select.outputs.linux-scope }}
+      windows-scope: ${{ steps.select.outputs.windows-scope }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: filter
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        with:
-          filters: |
-            crates:
-              - 'crates/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-            frontend:
-              - 'frontend/**'
-            ci:
-              - '.github/workflows/ci.yml'
-              - 'Taskfile.yml'
-              - 'rust-toolchain.toml'
-              - '.config/nextest.toml'
+          # A pull request keeps the merge commit checked out, and the affected diff needs its history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - id: plan
+        uses: sjors-agentic/ci-workflows/actions/plan@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        with:
+          bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+      # A failed selection must not narrow anything: the step may fail, and select then runs every package.
+      - id: affected
+        if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
+        uses: sjors-agentic/ci-workflows/actions/affected@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        with:
+          languages: '["rust"]'
+          mode: pr
+          # A change to one of these files can break any package, so a pull request tests all of them.
+          shared-inputs: |
+            Cargo.toml
+            Cargo.lock
+            rust-toolchain.toml
+            clippy.toml
+            .cargo/**
+            .config/nextest.toml
+            Taskfile.yml
+            .github/ci-lanes.yml
+            .github/workflows/ci.yml
+            .github/workflows/windows.yml
+            .github/workflows/heavy.yml
+          shared-inputs-on: '["pr","merge_group"]'
+      - id: select
         env:
           EVENT: ${{ github.event_name }}
-          CRATES: ${{ steps.filter.outputs.crates }}
-          FRONTEND: ${{ steps.filter.outputs.frontend }}
-          CI_FILES: ${{ steps.filter.outputs.ci }}
-          HEAVY: ${{ needs.heavy-plan.outputs.heavy }}
-          HEAVY_PLAN: ${{ needs.heavy-plan.result }}
+          LANES: ${{ steps.plan.outputs.lanes }}
+          RUST: ${{ steps.affected.outputs.rust }}
         run: |
           set -euo pipefail
-          # Fail closed: a failed heavy plan must not read as "no heavy tier".
-          if [ "$HEAVY_PLAN" != success ]; then echo "::error::heavy-plan ended $HEAVY_PLAN"; exit 1; fi
-          all=false
-          if [ "$CI_FILES" = true ]; then all=true; fi
-          run_crates=false
-          if [ "$all" = true ] || [ "$CRATES" = true ]; then run_crates=true; fi
-          run_frontend=false
-          if [ "$all" = true ] || [ "$FRONTEND" = true ]; then run_frontend=true; fi
-          # Lint and format run on PRs only (docs/test-tiers.md).
-          run_lint=$run_crates
-          if [ "$EVENT" != pull_request ]; then run_lint=false; fi
-          is_pr=false
-          if [ "$EVENT" = pull_request ]; then is_pr=true; fi
-          plan=$(jq -nc --argjson crates "$run_crates" --argjson lint "$run_lint" --argjson frontend "$run_frontend" --argjson pr "$is_pr" \
-            --argjson heavy "$HEAVY" \
-            '{"pr-title": $pr, lint: $lint, rust: $crates, frontend: $frontend,
-              "windows-unit": $crates, heavy: $heavy}')
-          echo "plan: $plan"
-          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          # Linux builds the portable crates. Windows adds the Tauri crate. The root package astro-up
+          # holds no code and no tests.
+          linux='["astro-up-core","astro-up-cli"]'
+          windows='["astro-up-core","astro-up-cli","astro-up-gui"]'
+          full_linux='-p astro-up-core -p astro-up-cli'
+          full_windows='--workspace --exclude astro-up'
+          scope() { # the -p arguments of the selected packages that this OS supports
+            jq -r --argjson os "$2" '[.packages[] | select(. as $p | $os | index($p)) | "-p " + .] | join(" ")' <<<"$1"
+          }
+          full=true
+          if [ "$EVENT" = pull_request ] && [ -n "$RUST" ] && jq -e '.all == false' <<<"$RUST" >/dev/null; then full=false; fi
+          if [ "$full" = true ]; then
+            linux_scope=$full_linux
+            windows_scope=$full_windows
+          else
+            linux_scope=$(scope "$RUST" "$linux")
+            windows_scope=$(scope "$RUST" "$windows")
+          fi
+          # An empty selection turns the lane off, and ci-gate then accepts the skipped job.
+          lanes=$(jq -c --arg linux "$linux_scope" --arg windows "$windows_scope" '
+            (if $linux == "" then .rust = false else . end)
+            | (if $windows == "" then .["windows-clippy"] = false | .["windows-unit"] = false else . end)' <<<"$LANES")
+          echo "full=$full linux=[$linux_scope] windows=[$windows_scope]"
+          echo "lanes: $lanes"
+          {
+            echo "lanes=$lanes"
+            echo "linux-scope=$linux_scope"
+            echo "windows-scope=$windows_scope"
+          } >> "$GITHUB_OUTPUT"
 
   pr-title:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['pr-title'] }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes)['pr-title'] }}
     uses: sjors-agentic/ci-workflows/.github/workflows/pr-title.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions: {}
 
@@ -106,7 +126,7 @@ jobs:
   lint:
     name: Rust Lint
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes).lint }}
     uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions:
       contents: read
@@ -121,99 +141,72 @@ jobs:
   rust:
     name: Rust Tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).rust }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes).rust }}
     uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions:
       contents: read
     with:
       runner: nextest
-      # Core and the CLI: the GUI crate and the app binary build on Windows only.
-      args: -p astro-up-core -p astro-up-cli
+      # The packages that build on Linux. The GUI crate and the app binary build on Windows only.
+      args: ${{ needs.changes.outputs.linux-scope }}
       setup: '{"tools": "rust@stable"}'
 
-  # Local job: the Vue scripts (ESLint, vue-tsc, vite) have no shared block. It still uses
-  # setup-ci for the toolchain, the pnpm store and the install.
   frontend:
     name: Frontend Checks
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).frontend }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes).frontend }}
+    uses: ./.github/workflows/frontend.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: sjors-agentic/ci-workflows/actions/setup-ci@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
-        with:
-          tools: node@22
-          install-dirs: '["frontend"]'
-      # working-directory, not `pnpm --dir`: corepack picks the pnpm version from the working directory,
-      # and the repository root has no package.json.
-      - name: Lint
-        if: ${{ github.event_name == 'pull_request' }}
-        run: pnpm lint
-        working-directory: frontend
-      - uses: sjors-agentic/ci-workflows/actions/test@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
-        with:
-          runner: vitest
-          working-directory: frontend
-      - run: pnpm build
-        working-directory: frontend
 
-  # Local job: the Windows leg builds the Tauri crate, which needs a dummy sidecar file before
-  # cargo runs. Its sccache saves from pull requests
-  # on purpose: no run on main warms the cache. grp-v2.18 decides on a shared Windows cache policy.
+  # The Windows legs run in parallel: clippy, the unit tests and (merge queue only) the integration tests.
+  windows-clippy:
+    name: Windows Clippy
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes)['windows-clippy'] }}
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: clippy
+      scope: ${{ needs.changes.outputs.windows-scope }}
+
   windows-unit:
     name: Windows Unit Tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['windows-unit'] }}
-    runs-on: windows-latest
-    timeout-minutes: 45
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes)['windows-unit'] }}
+    uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
-    env:
-      CARGO_INCREMENTAL: 0
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: "sccache"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          components: clippy
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: nextest
-      - name: Create dummy sidecar for Tauri build.rs validation
-        shell: bash
-        run: |
-          mkdir -p crates/astro-up-gui/binaries
-          touch crates/astro-up-gui/binaries/astro-up-cli-x86_64-pc-windows-msvc.exe
-      - name: Clippy
-        if: ${{ github.event_name == 'pull_request' }}
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Run unit tests
-        run: cargo nextest run --workspace --lib --bins --exclude astro-up
+    with:
+      suite: unit
+      scope: ${{ needs.changes.outputs.windows-scope }}
 
-  # The heavy tier: Windows Integration Tests (heavy.yml). It runs on dispatch, the ci:heavy label
-  # and a release PR, and nightly in nightly.yml. Any other run skips it, and ci-gate accepts the
-  # skip. rc-gate reads this job's gate ("heavy / heavy-gate") on a release PR.
+  windows-integration:
+    name: Windows Integration Tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes)['windows-integration'] }}
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: integration
+
+  # The heavy tier (docs/test-tiers.md): the full suite on the exact PR head. It runs on dispatch, the
+  # ci:heavy label and a release PR, and nightly in nightly.yml. Any other run skips it, and ci-gate
+  # accepts the skip. rc-gate reads this job's gate ("heavy / heavy-gate") on a release PR.
   heavy:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).heavy }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes).heavy }}
     uses: ./.github/workflows/heavy.yml
     permissions:
       contents: read
 
   ci-gate:
     if: ${{ always() }}
-    needs: [changes, pr-title, lint, rust, frontend, windows-unit, heavy]
+    needs: [changes, pr-title, lint, rust, frontend, windows-clippy, windows-unit, windows-integration, heavy]
     uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
-      plan: ${{ needs.changes.outputs.plan }}
+      plan: ${{ needs.changes.outputs.lanes }}
