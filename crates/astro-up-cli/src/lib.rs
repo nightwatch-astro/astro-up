@@ -276,30 +276,38 @@ mod tests {
         Cli::command().debug_assert();
     }
 
-    /// Subcommand names stay visible in help (a hidden command still parses).
+    /// The visible command names are exactly these, so hiding one (it would still
+    /// parse) fails here. Compared by name, not as substrings of the help text.
     #[test]
     fn help_lists_every_command() {
-        let mut top = Cli::command();
-        let help = top.render_help().to_string();
-        for name in [
-            "show",
-            "install",
-            "update",
-            "scan",
-            "search",
-            "backup",
-            "restore",
-            "config",
-            "self-update",
-        ] {
-            assert!(help.contains(name), "top-level help is missing `{name}`");
+        fn visible(cmd: &clap::Command) -> Vec<String> {
+            let mut names: Vec<String> = cmd
+                .get_subcommands()
+                .filter(|c| !c.is_hide_set())
+                .map(|c| c.get_name().to_string())
+                .collect();
+            names.sort();
+            names
         }
-        let mut show = Cli::command();
-        let show = show.find_subcommand_mut("show").unwrap();
-        let help = show.render_help().to_string();
-        for name in ["all", "installed", "outdated", "backups"] {
-            assert!(help.contains(name), "`show --help` is missing `{name}`");
-        }
+        let top = Cli::command();
+        assert_eq!(
+            visible(&top),
+            [
+                "backup",
+                "catalog",
+                "config",
+                "install",
+                "lifecycle-test",
+                "restore",
+                "scan",
+                "search",
+                "self-update",
+                "show",
+                "update",
+            ]
+        );
+        let show = top.find_subcommand("show").unwrap();
+        assert_eq!(visible(show), ["all", "backups", "installed", "outdated"]);
     }
 
     #[test]
