@@ -463,6 +463,37 @@ mod tests {
             compare_versions("3.1.2.3001", "3.1.3.0", &VersionFormat::Semver),
             Ordering::Less
         );
+        assert_eq!(
+            compare_versions("4.0.0.1", "3.9.9.9999", &VersionFormat::Semver),
+            Ordering::Greater
+        );
+        // The 4th part is ignored: equal to each other and to the 3-part form.
+        assert_eq!(
+            compare_versions("3.1.2.100", "3.1.2.999", &VersionFormat::Semver),
+            Ordering::Equal
+        );
+        assert_eq!(
+            compare_versions("3.1.2.3001", "3.1.2", &VersionFormat::Semver),
+            Ordering::Equal
+        );
+    }
+
+    #[test]
+    fn semver_prerelease_sorts_before_release() {
+        assert_eq!(
+            compare_versions("1.0.0-alpha", "1.0.0", &VersionFormat::Semver),
+            Ordering::Less
+        );
+    }
+
+    #[test]
+    fn semver_trailing_space_is_trimmed() {
+        let a = Version::parse("1.2.3 ");
+        let b = Version::parse("1.2.3");
+        assert_eq!(
+            a.compare_with_format(&b, &VersionFormat::Semver),
+            Ordering::Equal
+        );
     }
 
     #[test]
@@ -741,20 +772,31 @@ mod tests {
     }
 
     #[test]
+    fn is_major_upgrade_true_for_downgrade() {
+        // Major differs regardless of direction.
+        let from = Version::parse("3.0.0");
+        let to = Version::parse("1.0.0");
+        assert!(Version::is_major_upgrade(&from, &to));
+    }
+
+    #[test]
     fn is_major_upgrade_false_same_major() {
         let from = Version::parse("1.0.0");
         let to = Version::parse("1.9.0");
         assert!(!Version::is_major_upgrade(&from, &to));
+        assert!(!Version::is_major_upgrade(&from, &from));
     }
 
     #[test]
     fn is_major_upgrade_false_unparsable() {
-        let from = Version {
+        let bad = Version {
             raw: "abc".into(),
             parsed: None,
         };
-        let to = Version::parse("2.0.0");
-        assert!(!Version::is_major_upgrade(&from, &to));
+        let good = Version::parse("2.0.0");
+        assert!(!Version::is_major_upgrade(&bad, &good));
+        assert!(!Version::is_major_upgrade(&good, &bad));
+        assert!(!Version::is_major_upgrade(&bad, &bad));
     }
 
     // --- PackageStatus::determine ---
@@ -825,6 +867,25 @@ mod tests {
                 catalog_latest: latest,
             }
         );
+    }
+
+    #[test]
+    fn status_non_semver_format_never_major_upgrade() {
+        let date = PackageStatus::determine(
+            Some(&Version::parse("2024.01.15")),
+            Some(&Version::parse("2025.06.01")),
+            &VersionFormat::Date,
+        );
+        assert!(matches!(date, PackageStatus::UpdateAvailable { .. }));
+
+        let custom = PackageStatus::determine(
+            Some(&Version::parse("1")),
+            Some(&Version::parse("99")),
+            &VersionFormat::Custom {
+                pattern: r"(\d+)".to_string(),
+            },
+        );
+        assert!(matches!(custom, PackageStatus::UpdateAvailable { .. }));
     }
 
     #[test]
