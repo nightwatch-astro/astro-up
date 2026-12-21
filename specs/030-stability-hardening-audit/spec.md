@@ -22,7 +22,7 @@
 
 ### User Story 1 - Safe Backup Restore (Priority: P1)
 
-A user restores a configuration backup from an archive. The application validates every file path extracted from the archive, rejecting any path containing `..` components, absolute paths, symlinks, or Windows reparse points/junctions. Files are only written within the application's designated configuration directories, preventing malicious or malformed archives from writing to arbitrary locations on the filesystem. Existing files at restore targets are overwritten (full replacement).
+A user restores a configuration backup from an archive. The application validates every file path extracted from the archive, rejecting any path containing `..` components or absolute paths, and skipping symlink entries (Windows reparse points and junctions are not detected; see the FR-003 amendment). Files are only written within the application's designated configuration directories, preventing malicious or malformed archives from writing to arbitrary locations on the filesystem. Existing files at restore targets are overwritten (full replacement).
 
 **Why this priority**: Path traversal during backup restore is the single highest-severity finding (CRITICAL). A malicious or corrupted archive could overwrite arbitrary files on the user's system.
 
@@ -155,7 +155,7 @@ A developer building the project benefits from faster compile times and smaller 
 - What happens when a download server reports Content-Length larger than the max allowed? (Download is rejected before starting)
 - What happens when a download server omits Content-Length entirely? (Stream with running byte counter, abort at 2 GB limit)
 - What happens when a restore target file already exists? (Overwrite — restore is full replacement, not merge)
-- What happens when a ZIP entry contains a Windows reparse point or junction? (Rejected alongside symlinks)
+- What happens when a ZIP entry contains a Windows reparse point or junction? (Not detected: see the FR-003 amendment)
 - What happens when a critical task exhausts its restart budget (3 panics in 10 min)? (User is alerted via UI notification, app continues in degraded mode without the failed task)
 
 ## Requirements *(mandatory)*
@@ -167,6 +167,7 @@ A developer building the project benefits from faster compile times and smaller 
 - **FR-001**: System MUST normalize all file paths extracted from ZIP archives, rejecting entries containing `..` path components or absolute paths (entries whose resolved path falls outside the restore target directory)
 - **FR-002**: System MUST validate that restored files are written only within their original configuration directories. When a file already exists at the restore target, the system MUST overwrite it (restore is a full replacement, not a merge)
 - **FR-003**: System MUST reject ZIP entries that are symlinks during backup restore. On Windows, where symlinks require elevated privileges, the system MUST also reject reparse points and junction entries
+  - *Amendment 2026-12-21 (owner decision 10:40Z):* symlink entries are rejected by the restore loop in `backup/archive.rs`. Windows reparse-point and junction detection from ZIP attributes was never wired (the only caller passed 0), so `validate_zip_entry` no longer takes `external_attributes` and its two tests are gone. Reparse-point rejection is an open gap, not a tested guarantee.
 - **FR-004**: System MUST validate `clear_directory` paths against an allowlist derived from the application's runtime configuration: backup directory, per-package config paths from the catalog, and the app cache directory. Paths outside these directories MUST be rejected
 - **FR-005**: System MUST validate `create_backup` source paths exist, are not symlinks or mount points, and enforce an aggregate size limit of 1 GB per backup operation
 - **FR-006**: System MUST validate `delete_backup` paths are within the designated backup directory

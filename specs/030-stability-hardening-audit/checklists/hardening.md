@@ -46,7 +46,7 @@
 ## Edge Case Coverage
 
 - [ ] CHK025 - Are requirements defined for concurrent backup restore and delete operations on the same archive? Path validation applies to each independently, but interleaving is unspecified. [Edge Case, Gap]
-- [x] CHK026 - Are requirements defined for symlink detection on Windows (where symlinks require elevated privileges)? FR-003/FR-005 mandate symlink rejection but Windows symlink behavior differs from Unix. [Edge Case, Spec §FR-003, §FR-005] — RESOLVED: FR-003 now also rejects Windows reparse points and junctions
+- [x] CHK026 - Are requirements defined for symlink detection on Windows (where symlinks require elevated privileges)? FR-003/FR-005 mandate symlink rejection but Windows symlink behavior differs from Unix. [Edge Case, Spec §FR-003, §FR-005] — RESOLVED at the time; amended 2026-12-21: reparse points and junctions are not detected, see spec.md FR-003
 - [x] CHK027 - Are requirements defined for the case where a file being restored already exists at the target path? Overwrite, skip, or error? [Edge Case, Spec §FR-002] — RESOLVED: FR-002 now specifies overwrite (full replacement, not merge)
 
 ## Non-Functional Requirements

@@ -25,7 +25,7 @@ Systematic codebase hardening across 7 phases ordered by crash risk. Addresses a
 | Principle | Status | Notes |
 |-----------|--------|-------|
 | I. Modules-First | PASS | Decomposition keeps modules in `astro-up-core`; no new crates |
-| II. Platform Awareness | PASS | FR-003 adds Windows reparse point/junction handling; `cfg(windows)` gated |
+| II. Platform Awareness | PASS | FR-003 reparse point/junction handling was never wired (amended 2026-12-21) |
 | III. Test-First | PASS | Integration tests for path traversal, panic recovery; `insta` for snapshot testing |
 | IV. Thin Tauri Boundary | PASS | Path validation logic moves to core (not commands.rs); commands remain thin adapters |
 | V. Spec-Driven | PASS | Full spec with 31 FRs, 10 SCs |
@@ -113,13 +113,13 @@ frontend/src/
 
 New module providing shared path validation functions used by backup, commands, and download:
 
-- `validate_zip_entry(entry_name, allowed_root) -> Result<PathBuf>`: Normalizes path, rejects `..`, absolute paths, symlinks, Windows reparse points/junctions. Returns canonical path within `allowed_root`.
+- `validate_zip_entry(entry_name, allowed_root) -> Result<PathBuf>`: Normalizes path, rejects `..` and absolute paths. Symlinks are skipped by the restore loop; Windows reparse points/junctions are not detected (amended 2026-12-21, see spec.md FR-003). Returns canonical path within `allowed_root`.
 - `validate_within_allowlist(path, allowed_dirs) -> Result<()>`: Checks path is within one of the allowed directories using path component matching (not string prefix).
 - `validate_backup_sources(paths, max_aggregate_bytes) -> Result<Vec<PathBuf>>`: Validates paths exist, aren't symlinks/mounts, total size under limit.
 
 ### A2: Backup Restore Hardening (`core/src/backup/archive.rs`)
 
-- `resolve_restore_target()`: Replace naive path joining with `validate_zip_entry()`. Reject entries with `..`, absolute paths, symlinks, reparse points.
+- `resolve_restore_target()`: Replace naive path joining with `validate_zip_entry()`. Reject entries with `..` and absolute paths (symlinks are skipped by the caller; reparse points are not detected: amended 2026-12-21).
 - Path filter matching: Replace `starts_with()` string comparison with path component comparison via `Path::starts_with()` (stdlib method operates on components, not bytes).
 - Existing files at restore targets: overwrite (full replacement per FR-002).
 

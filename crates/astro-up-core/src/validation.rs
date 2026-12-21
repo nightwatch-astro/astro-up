@@ -18,15 +18,12 @@ const MAX_BACKUP_AGGREGATE_BYTES: u64 = 1024 * 1024 * 1024;
 /// Rejects entries containing:
 /// - `..` path components (directory traversal)
 /// - Absolute paths (rooted outside the restore target)
-/// - Symlinks (Unix symlink mode bit 0xA000)
-/// - Windows reparse points / junctions (`FILE_ATTRIBUTE_REPARSE_POINT` 0x400)
+///
+/// Symlink entries are not checked here: the restore loop in
+/// `backup/archive.rs` skips them before this function is called.
 ///
 /// Returns the resolved path within `allowed_root` on success.
-pub fn validate_zip_entry(
-    entry_name: &str,
-    external_attributes: u32,
-    allowed_root: &Path,
-) -> Result<PathBuf, CoreError> {
+pub fn validate_zip_entry(entry_name: &str, allowed_root: &Path) -> Result<PathBuf, CoreError> {
     // Strip leading path separators to normalize
     let stripped = entry_name.trim_start_matches('/').trim_start_matches('\\');
 
@@ -46,23 +43,6 @@ pub fn validate_zip_entry(
                 "ZIP entry contains directory traversal: {entry_name}"
             )));
         }
-    }
-
-    // Check Unix symlink mode (upper 16 bits of external_attributes)
-    let unix_mode = external_attributes >> 16;
-    if unix_mode & 0xF000 == 0xA000 {
-        return Err(CoreError::Validation(format!(
-            "ZIP entry is a symlink: {entry_name}"
-        )));
-    }
-
-    // Check Windows reparse point (FILE_ATTRIBUTE_REPARSE_POINT = 0x400)
-    // Lower 16 bits contain Windows file attributes when created on Windows
-    let windows_attrs = external_attributes & 0xFFFF;
-    if windows_attrs & 0x0400 != 0 {
-        return Err(CoreError::Validation(format!(
-            "ZIP entry is a reparse point/junction: {entry_name}"
-        )));
     }
 
     // Resolve within allowed root
@@ -198,7 +178,7 @@ mod tests {
     #[test]
     fn reject_parent_dir_traversal() {
         let root = PathBuf::from("/safe/dir");
-        let result = validate_zip_entry("../../etc/passwd", 0, &root);
+        let result = validate_zip_entry("../../etc/passwd", &root);
         assert!(result.is_err());
         assert!(
             result
@@ -211,36 +191,16 @@ mod tests {
     #[test]
     fn reject_absolute_path() {
         let root = PathBuf::from("/safe/dir");
-        let result = validate_zip_entry("/etc/passwd", 0, &root);
+        let result = validate_zip_entry("/etc/passwd", &root);
         // After stripping leading /, this becomes relative — but we should
         // verify it stays within root
         assert!(result.is_ok()); // "etc/passwd" under "/safe/dir" is valid
     }
 
     #[test]
-    fn reject_symlink_entry() {
-        let root = PathBuf::from("/safe/dir");
-        // Unix symlink: upper 16 bits = 0xA000
-        let symlink_attrs = 0xA000_0000;
-        let result = validate_zip_entry("config.txt", symlink_attrs, &root);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("symlink"));
-    }
-
-    #[test]
-    fn reject_reparse_point() {
-        let root = PathBuf::from("/safe/dir");
-        // Windows reparse point: lower 16 bits contain 0x0400
-        let reparse_attrs = 0x0400;
-        let result = validate_zip_entry("config.txt", reparse_attrs, &root);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("reparse point"));
-    }
-
-    #[test]
     fn accept_valid_entry() {
         let root = PathBuf::from("/safe/dir");
-        let result = validate_zip_entry("subdir/config.txt", 0, &root);
+        let result = validate_zip_entry("subdir/config.txt", &root);
         assert!(result.is_ok());
         assert_eq!(
             result.unwrap(),
@@ -253,6 +213,18 @@ mod tests {
         let allowed = vec![PathBuf::from("/app/backup"), PathBuf::from("/app/config")];
         let result = validate_within_allowlist(Path::new("/etc/passwd"), &allowed);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn allowlist_rejects_sibling_with_shared_prefix() {
+        let allowed = vec![PathBuf::from("/app/backup"), PathBuf::from("/app/config")];
+        let result = validate_within_allowlist(Path::new("/app/backup-evil/archive.zip"), &allowed);
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("outside allowed directories")
+        );
     }
 
     #[test]

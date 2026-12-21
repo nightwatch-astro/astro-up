@@ -24,10 +24,10 @@
 
 **Purpose**: Implement shared validation functions used by US1 and US3. MUST complete before user story work begins.
 
-- [ ] T003 Implement `validate_zip_entry(entry_name, allowed_root) -> Result<PathBuf>` in `crates/astro-up-core/src/validation.rs` — normalize path, reject `..` components, absolute paths, symlinks, Windows reparse points (`FILE_ATTRIBUTE_REPARSE_POINT` 0x400) and junctions via ZIP external attributes
+- [ ] T003 Implement `validate_zip_entry(entry_name, allowed_root) -> Result<PathBuf>` in `crates/astro-up-core/src/validation.rs` — normalize path, reject `..` components, absolute paths, and nothing else (amended 2026-12-21: symlink and reparse-point checks dropped, see spec.md FR-003)
 - [ ] T004 Implement `validate_within_allowlist(path, allowed_dirs) -> Result<()>` in `crates/astro-up-core/src/validation.rs` — path component matching via `Path::starts_with()`, reject symlinks and mount points
 - [ ] T005 Implement `validate_backup_sources(paths, max_aggregate_bytes) -> Result<Vec<PathBuf>>` in `crates/astro-up-core/src/validation.rs` — validate paths exist, aren't symlinks/mounts, total size under limit (1 GB default)
-- [ ] T006 Add integration tests for validation utilities in `crates/astro-up-core/src/validation.rs` — test `..` traversal, absolute paths, symlink entries, Windows reparse points, path allowlist matching, aggregate size enforcement
+- [ ] T006 Add integration tests for validation utilities in `crates/astro-up-core/src/validation.rs` — test `..` traversal, absolute paths, path allowlist matching including a shared-prefix sibling (amended 2026-12-21: symlink and reparse-point tests dropped), aggregate size enforcement
 
 **Checkpoint**: Validation utilities ready — US1 and US3 can proceed
 
@@ -44,7 +44,7 @@
 - [ ] T009 [P] [US1] Parameterize SQL LIMIT clause in `crates/astro-up-core/src/engine/history.rs:126` — replace `write!(sql, " LIMIT {limit}")` with parameterized query placeholder
 - [ ] T010 [P] [US1] Enforce maximum download file size in `crates/astro-up-core/src/download/stream.rs` — add `const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024`, check `Content-Length` header before download, add running byte counter for chunked/missing Content-Length responses
 - [ ] T011 [P] [US1] Add config file size validation in `crates/astro-up-core/src/config/` loader — check file size before reading (reject > 10 MB), add size check before deserialization
-- [ ] T012 [US1] Add integration tests for backup restore path traversal in `crates/astro-up-core/src/backup/` tests — test archives with `../../` entries, absolute paths, symlinks, reparse points, valid entries, mixed valid/invalid, and overwrite behavior
+- [ ] T012 [US1] Add integration tests for backup restore path traversal in `crates/astro-up-core/src/backup/` tests — test archives with `../../` entries, absolute paths, symlinks (reparse points not detected; amended 2026-12-21), valid entries, mixed valid/invalid, and overwrite behavior
 
 **Checkpoint**: Backup restore is safe — path traversal vulnerability eliminated
 

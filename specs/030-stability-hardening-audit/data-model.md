@@ -8,7 +8,7 @@ No new entities introduced. This audit modifies behavior of existing entities wi
 
 **Validation additions**:
 - ZIP entry paths: normalized, validated against restore root directory
-- Entry types: symlinks, reparse points, junctions rejected
+- Entry types: symlinks skipped by the restore loop; reparse points and junctions are not detected (amended 2026-12-21, see spec.md FR-003)
 - Restore conflict policy: overwrite (full replacement)
 
 ### Application State (existing, `gui/src/state.rs`)
