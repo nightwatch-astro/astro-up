@@ -34,7 +34,7 @@
     "CLAUDE.md",
     "clippy.toml",
     "_typos.toml",
-    "Justfile",
+    "Taskfile.yml",
     "rust-toolchain.toml",
     ".gitignore",
     ".gitattributes"

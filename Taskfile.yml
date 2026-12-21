@@ -1,0 +1,84 @@
+# Astro-Up task runner. Run `task` to list tasks.
+version: '3.55'
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - cmd: task --list
+        silent: true
+
+  setup:
+    desc: Install frontend dependencies and verify the toolchain
+    cmds:
+      - echo "Checking Rust toolchain..."
+      - rustc --version
+      - echo "Checking pnpm..."
+      - pnpm --version || (echo "pnpm not found. Install npm install -g pnpm" && exit 1)
+      - echo "Installing frontend dependencies..."
+      - cd frontend && pnpm install
+      - echo "Checking Tauri system dependencies..."
+      - 'echo "  macOS: xcode-select --install"'
+      - 'echo "  Linux: sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev"'
+      - 'echo "  Windows: Visual Studio Build Tools (C++ workload) + WebView2"'
+      - echo "Setup complete."
+
+  dev:
+    desc: Start the Tauri dev server with Vue hot-reload
+    cmds:
+      - cargo tauri dev
+
+  build:
+    desc: Build the production Tauri application
+    cmds:
+      - cargo tauri build
+
+  test:
+    desc: Run all tests (Rust and Vue)
+    cmds:
+      - cargo test --workspace
+      - cd frontend && pnpm test
+
+  check:
+    desc: Run all quality checks (matches CI)
+    cmds:
+      - task: fmt-check
+      - task: lint
+      - task: test
+      - cd frontend && pnpm build
+
+  fmt:
+    desc: Format all Rust code
+    cmds:
+      - cargo fmt --all
+
+  fmt-check:
+    desc: Check Rust formatting without changing files
+    cmds:
+      - cargo fmt --all -- --check
+
+  build-sidecar:
+    desc: Build the CLI and place it as the Tauri sidecar binary
+    cmds:
+      - cargo build --release -p astro-up-cli
+      - mkdir -p crates/astro-up-gui/binaries
+      - |
+        TARGET=$(rustc -vV | sed -n 's/host: //p')
+        EXT=""
+        case "$TARGET" in *windows*) EXT=".exe" ;; esac
+        SRC="target/release/astro-up-cli${EXT}"
+        DEST="crates/astro-up-gui/binaries/astro-up-cli-${TARGET}${EXT}"
+        cp "${SRC}" "${DEST}"
+        echo "Sidecar binary: ${DEST}"
+
+  lint:
+    desc: Run linters (Rust clippy and Vue ESLint)
+    cmds:
+      - cargo clippy --workspace -- -D warnings
+      - cd frontend && pnpm lint
+
+  ci-lint-rust:
+    desc: "CI: format and clippy for the crates that build on Linux (the GUI crate needs Windows)"
+    cmds:
+      - cargo fmt --all -- --check
+      - cargo clippy -p astro-up-core -p astro-up-cli --all-targets -- -D warnings
