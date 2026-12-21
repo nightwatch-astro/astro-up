@@ -276,6 +276,48 @@ mod tests {
         Cli::command().debug_assert();
     }
 
+    /// Subcommand names stay visible in help (a hidden command still parses).
+    #[test]
+    fn help_lists_every_command() {
+        let mut top = Cli::command();
+        let help = top.render_help().to_string();
+        for name in [
+            "show",
+            "install",
+            "update",
+            "scan",
+            "search",
+            "backup",
+            "restore",
+            "config",
+            "self-update",
+        ] {
+            assert!(help.contains(name), "top-level help is missing `{name}`");
+        }
+        let mut show = Cli::command();
+        let show = show.find_subcommand_mut("show").unwrap();
+        let help = show.render_help().to_string();
+        for name in ["all", "installed", "outdated", "backups"] {
+            assert!(help.contains(name), "`show --help` is missing `{name}`");
+        }
+    }
+
+    #[test]
+    fn missing_required_args_are_rejected_by_the_parser() {
+        use clap::error::ErrorKind;
+        for args in [["astro-up-cli", "install"], ["astro-up-cli", "search"]] {
+            let err = Cli::try_parse_from(args).err().expect("parse must fail");
+            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument, "{args:?}");
+        }
+        let err = Cli::try_parse_from(["astro-up-cli", "config"])
+            .err()
+            .expect("parse must fail");
+        assert_eq!(
+            err.kind(),
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
+    }
+
     #[test]
     fn cli_parses_show_command() {
         let cli = Cli::parse_from(["astro-up-cli", "show"]);
