@@ -267,6 +267,14 @@ pub async fn run(cli: Cli, cancel: CancellationToken) -> Result<()> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
+
+    /// clap's own consistency check over the whole command tree (duplicate flags,
+    /// bad defaults, conflicting groups). Runs on every platform, in-process.
+    #[test]
+    fn cli_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
 
     #[test]
     fn cli_parses_show_command() {
