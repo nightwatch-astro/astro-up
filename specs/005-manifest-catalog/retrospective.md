@@ -93,6 +93,9 @@ None required. All findings were implementation-level and have been fixed.
 ## Minor Findings
 
 ### M1: SC-001/SC-002 benchmarks deferred
+
+Amendment 2026-12-21: `tests/catalog_performance.rs` was deleted and SC-001/SC-002 no longer state thresholds. A CodSpeed benchmark will measure them.
+
 Fixture catalog (5 packages) is too small for meaningful performance testing. Benchmarks should use a production-size catalog (~100 packages).
 
 ### M2: CatalogManager integration tests incomplete

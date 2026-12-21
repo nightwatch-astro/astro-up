@@ -15,7 +15,7 @@ HTTP download manager for astro-up-core: streaming downloads with SHA256 verific
 **Testing**: cargo test + `wiremock` for HTTP server simulation, `tempfile` for filesystem tests, `insta` for snapshots
 **Target Platform**: Windows primary, cross-platform CI (macOS, Linux)
 **Project Type**: Library (astro-up-core crate)
-**Performance Goals**: 80% bandwidth utilization (SC-001), <1s hash overhead for 500MB (SC-002), progress events ≥1/sec (SC-004), throttle within 10% (SC-005)
+**Performance Goals**: 80% bandwidth utilization (SC-001), <1s hash overhead for 500MB (SC-002), progress events ≥1/sec (SC-004), throttle never exceeds the limit (SC-005)
 **Constraints**: Sequential downloads (one at a time), streaming (no full-body buffering), 64KB chunk size
 **Scale/Scope**: ~100 packages, largest installer ~500MB (NINA)
 

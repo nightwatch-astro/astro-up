@@ -114,6 +114,7 @@ Note: Core verification is implemented in T013-T014 (US1). This phase adds the e
 - [ ] T031 [P] Add tracing instrumentation to all catalog operations in `crates/astro-up-core/src/catalog/*.rs`: `#[tracing::instrument]` on public methods, `tracing::info!` for fetch/verify/load events, `tracing::warn!` for fallback scenarios
 - [ ] T032 [P] Implement actionable error messages (FR-010) in `crates/astro-up-core/src/error.rs`: ensure all Catalog* error variants have user-facing messages with remediation hints (e.g., "please update astro-up", "check your network")
 - [ ] T033 Add performance benchmark for SC-001 and SC-002 in `crates/astro-up-core/tests/catalog_integration.rs`: assert catalog open <10ms, FTS5 search <50ms against fixture catalog
+  - Amendment 2026-12-21: dropped. No timing assertions; a CodSpeed benchmark will cover SC-001 and SC-002 later. The timing tests in `catalog_performance.rs` were deleted.
 - [ ] T034 Run `cargo clippy -- -D warnings` and `cargo fmt --check` on all new code, fix any issues
 - [ ] T035 Run full test suite (`just check`) and verify CI compatibility
 

@@ -15,7 +15,7 @@ Implement the catalog module in `astro-up-core` — fetch a signed SQLite catalo
 **Testing**: cargo test + insta snapshots + tempfile + test fixture catalog
 **Target Platform**: Windows primary, cross-platform CI (macOS, Linux)
 **Project Type**: Library module within `astro-up-core`
-**Performance Goals**: <10ms catalog load (SC-001), <50ms FTS5 search (SC-002)
+**Performance Goals**: no perceptible delay for catalog load (SC-001) and FTS5 search (SC-002); timing is measured by a later CodSpeed benchmark, not a test
 **Constraints**: Catalog ~100 packages, single-file SQLite, compile-time embedded public key
 **Scale/Scope**: ~100 packages, ~500 version entries, one catalog file
 

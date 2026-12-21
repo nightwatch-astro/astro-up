@@ -111,10 +111,12 @@ A CLI user runs `astro-up check nina` to look up software by its ID. The ID is t
 
 ### Measurable Outcomes
 
-- **SC-001**: Catalog loads from local SQLite in under 10ms
-- **SC-002**: FTS5 search returns ranked results in under 50ms for any query
+- **SC-001**: Catalog loads from local SQLite without a perceptible delay
+- **SC-002**: FTS5 search returns ranked results without a perceptible delay for any query
 - **SC-003**: Invalid signatures are rejected 100% of the time
 - **SC-004**: ETag conditional requests avoid unnecessary re-downloads
+
+> **Amendment 2026-12-21 (owner decision 10:40Z):** SC-001 and SC-002 lost their 10 ms and 50 ms thresholds. A wall-clock assertion on a 5-package fixture cannot fail in a useful way, so `tests/catalog_performance.rs` was deleted. Functional tests in `tests/catalog_integration.rs` still cover open, search and `list_all`. A CodSpeed benchmark against a production-size catalog will measure the timing later.
 
 ## Clarifications
 

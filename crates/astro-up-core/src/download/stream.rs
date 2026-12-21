@@ -313,14 +313,13 @@ async fn stream_response(
             last_progress = now;
         }
 
-        if throttle_bytes_per_sec > 0 {
-            let new_bytes = bytes_downloaded - initial_bytes;
-            let expected_time = new_bytes as f64 / throttle_bytes_per_sec as f64;
-            let actual_time = start.elapsed().as_secs_f64();
-            let ahead_by = expected_time - actual_time;
-            if ahead_by > 0.001 {
-                tokio::time::sleep(Duration::from_secs_f64(ahead_by)).await;
-            }
+        let delay = throttle_delay(
+            bytes_downloaded - initial_bytes,
+            start.elapsed(),
+            throttle_bytes_per_sec,
+        );
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
         }
     }
 
@@ -349,4 +348,67 @@ fn available_disk_space(path: &Path) -> Option<u64> {
         }
     }
     best_match.map(|(_, space)| space)
+}
+
+/// How long to sleep so that `bytes` transferred in `elapsed` stay at or below
+/// `limit_bytes_per_sec`. A limit of 0 means unlimited. Gaps of 1 ms or less are
+/// not worth a sleep.
+pub(crate) fn throttle_delay(bytes: u64, elapsed: Duration, limit_bytes_per_sec: u64) -> Duration {
+    if limit_bytes_per_sec == 0 {
+        return Duration::ZERO;
+    }
+    let expected = Duration::from_secs_f64(bytes as f64 / limit_bytes_per_sec as f64);
+    match expected.checked_sub(elapsed) {
+        Some(ahead) if ahead > Duration::from_millis(1) => ahead,
+        _ => Duration::ZERO,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlimited_never_delays() {
+        assert_eq!(
+            throttle_delay(10_000_000, Duration::ZERO, 0),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn fast_transfer_sleeps_for_the_remainder() {
+        // 500 KiB at 100 KiB/s takes 5 s; 1 s has passed.
+        let delay = throttle_delay(500 * 1024, Duration::from_secs(1), 100 * 1024);
+        assert_eq!(delay, Duration::from_secs(4));
+    }
+
+    #[test]
+    fn slow_transfer_does_not_sleep() {
+        assert_eq!(
+            throttle_delay(100 * 1024, Duration::from_secs(2), 100 * 1024),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn on_pace_transfer_does_not_sleep() {
+        assert_eq!(
+            throttle_delay(100 * 1024, Duration::from_secs(1), 100 * 1024),
+            Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn gap_of_one_millisecond_or_less_is_skipped() {
+        // 1000 bytes at 1000 B/s is 1 s expected; 999 ms elapsed leaves 1 ms.
+        assert_eq!(
+            throttle_delay(1000, Duration::from_millis(999), 1000),
+            Duration::ZERO
+        );
+        assert_eq!(
+            throttle_delay(1000, Duration::from_millis(998), 1000),
+            Duration::from_millis(2)
+        );
+    }
 }
