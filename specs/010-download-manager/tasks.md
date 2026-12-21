@@ -88,7 +88,9 @@
 
 **Goal**: Configurable download speed limit, smooth throttling within 10% accuracy
 
-**Independent Test**: Set 1MB/s limit, download 5MB file, verify elapsed time is ~5 seconds (within 10%)
+> **Amendment 2026-12-21 (owner decision 10:40Z):** the 10% wall-clock check was replaced by unit tests of `throttle_delay` (see T020).
+
+**Independent Test**: Unit tests of `throttle_delay` (amended 2026-12-21; the 5 s download test was deleted)
 
 ### Implementation for User Story 4
 

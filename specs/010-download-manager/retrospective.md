@@ -75,7 +75,7 @@ No further spec changes needed.
 | SC-002 | <1s hash 500MB | Untested | sha2 streaming hash — negligible overhead by design |
 | SC-003 | Resume saves time | PASS | Resume test verifies byte count |
 | SC-004 | Progress ≥1/sec | PASS | 100ms interval in code |
-| SC-005 | Throttle never exceeds the limit | PASS | `throttle_delay` unit tests in `stream.rs` (amended 2026-12-21; the 500KB at 100KB/s test was deleted) |
+| SC-005 | Throttle paces to the limit after each chunk | PASS | `throttle_delay` unit tests in `stream.rs` (amended 2026-12-21; the 500KB at 100KB/s test was deleted) |
 
 ## Architecture Drift
 

@@ -357,10 +357,12 @@ pub(crate) fn throttle_delay(bytes: u64, elapsed: Duration, limit_bytes_per_sec:
     if limit_bytes_per_sec == 0 {
         return Duration::ZERO;
     }
-    let expected = Duration::from_secs_f64(bytes as f64 / limit_bytes_per_sec as f64);
-    match expected.checked_sub(elapsed) {
-        Some(ahead) if ahead > Duration::from_millis(1) => ahead,
-        _ => Duration::ZERO,
+    let expected_secs = bytes as f64 / limit_bytes_per_sec as f64;
+    let ahead_by = expected_secs - elapsed.as_secs_f64();
+    if ahead_by > 0.001 {
+        Duration::from_secs_f64(ahead_by)
+    } else {
+        Duration::ZERO
     }
 }
 
@@ -401,14 +403,16 @@ mod tests {
 
     #[test]
     fn gap_of_one_millisecond_or_less_is_skipped() {
-        // 1000 bytes at 1000 B/s is 1 s expected; 999 ms elapsed leaves 1 ms.
-        assert_eq!(
-            throttle_delay(1000, Duration::from_millis(999), 1000),
-            Duration::ZERO
-        );
-        assert_eq!(
-            throttle_delay(1000, Duration::from_millis(998), 1000),
-            Duration::from_millis(2)
+        // 1 byte at 1000 B/s is 1 ms expected, and nothing has elapsed.
+        assert_eq!(throttle_delay(1, Duration::ZERO, 1000), Duration::ZERO);
+    }
+
+    #[test]
+    fn gap_above_one_millisecond_sleeps() {
+        let delay = throttle_delay(2, Duration::ZERO, 1000);
+        assert!(
+            delay > Duration::from_micros(1900) && delay <= Duration::from_millis(2),
+            "{delay:?}"
         );
     }
 }

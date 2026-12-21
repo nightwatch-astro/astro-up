@@ -30,7 +30,7 @@
 
 ## Acceptance Criteria Quality
 
-- [ ] CHK016 - Is SC-001 ("loads in under 10ms") measurable — does it include schema version check and FTS5 readiness, or just `Connection::open`? [Measurability, Spec §SC-001]
+- [ ] CHK016 - Is SC-001 ("loads without a perceptible delay", threshold removed 2026-12-21; a CodSpeed benchmark will measure it) measurable — does it include schema version check and FTS5 readiness, or just `Connection::open`? [Measurability, Spec §SC-001]
 - [ ] CHK017 - Is SC-004 ("avoid unnecessary re-downloads") measurable — what metric proves ETag works (304 response count, bandwidth saved)? [Measurability, Spec §SC-004]
 - [ ] CHK018 - Are acceptance scenarios for User Story 1 missing a case for `catalog.offline = true`? [Coverage, Spec §US-1]
 

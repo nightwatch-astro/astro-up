@@ -145,7 +145,9 @@ Downloaded installers are kept after installation for potential offline re-insta
 - **SC-002**: Hash verification adds less than 1 second overhead for files under 500MB
 - **SC-003**: Resume saves download time proportional to the already-downloaded portion
 - **SC-004**: Progress events are emitted at least once per second during active downloads
-- **SC-005**: Bandwidth throttling never lets the average rate exceed the configured limit. `throttle_delay` in `download/stream.rs` computes the sleep and is unit-tested. There is no wall-clock download test.
+- **SC-005**: Bandwidth throttling paces the download after each chunk, so the cumulative average stays at or below the configured limit. A gap of 1 ms or less is not slept. `throttle_delay` in `download/stream.rs` computes the sleep and is unit-tested. There is no wall-clock download test.
+
+  > **Amendment 2026-12-21 (owner decision 10:40Z):** SC-005 said "within 10% of the configured limit (measured as 5-second rolling average)". The check was a 5 s download of 500 KB. `download_throttle.rs` was deleted, and the pacing rule is now unit-tested through `throttle_delay`.
 
 ## Default Values
 

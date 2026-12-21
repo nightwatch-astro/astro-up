@@ -49,7 +49,7 @@
 2. If ahead of schedule, `tokio::time::sleep()` for the difference
 3. Measure speed as a 5-second rolling average (ring buffer of timestamps+bytes)
 
-This avoids adding a `governor` or `leaky-bucket` dependency for a single-consumer, single-producer scenario. The 10% accuracy target (SC-005) is achievable with millisecond-resolution sleeps.
+This avoids adding a `governor` or `leaky-bucket` dependency for a single-consumer, single-producer scenario. The pacing rule (SC-005) needs only millisecond-resolution sleeps. The original 10% accuracy target was dropped on 2026-12-21.
 
 **Alternatives considered**:
 - `governor` crate (token bucket): Designed for multi-consumer rate limiting. Overkill for sequential file downloads.
