@@ -316,7 +316,8 @@ jobs:
               integration_tests=${win_tests# }
               if [ -n "$integration_tests" ]; then integration_scope="-p $tpkg"; else integration_scope=""; fi
               if [ -n "$linux_scope" ] && [ -n "$linux_tests" ]; then
-                linux_scope="-p $tpkg${linux_tests} --no-tests=pass"
+                # The whole package, not --test: a target whose only tests are ignored runs no test, and the shared test action rejects an empty report.
+                linux_scope="-p $tpkg"
               else
                 linux_scope=""
               fi
