@@ -85,3 +85,9 @@ lanes:
   # The heavy tier: every suite in full, on the exact PR head (heavy.yml).
   heavy:
     tier: heavy
+# The merge queue runs the full suite whatever the diff touches (a pull request runs the affected part).
+force:
+  merge_group: all
+  push: all
+  schedule: all
+  workflow_dispatch: all
