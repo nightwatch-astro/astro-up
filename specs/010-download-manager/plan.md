@@ -121,7 +121,7 @@ No violations — all complexity gates pass.
 
 **Goal**: Bandwidth control, user cancellation, and robustness.
 
-1. Bandwidth throttling — sleep-between-chunks with 5-second rolling window
+1. Bandwidth throttling — sleep-between-chunks against cumulative bytes over elapsed time (the 5-second rolling window only feeds the reported speed)
 2. Cancellation — CancellationToken check after each chunk, leave .part on cancel
 3. Disk space check — sysinfo available space before download
 4. Rename retry — 3 attempts with 1-second delay for Windows file locks

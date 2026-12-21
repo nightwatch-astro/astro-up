@@ -64,7 +64,7 @@ A user configures a download speed limit in settings. During imaging sessions, l
 
 **Why this priority**: Astrophotography sessions rely on network stability. Unthrottled downloads can disrupt active imaging.
 
-**Independent Test**: Set a 1MB/s limit, start a download, verify actual throughput stays near the limit.
+**Independent Test**: Set a 1MB/s limit, start a download, verify the cumulative rate never exceeds the limit.
 
 **Acceptance Scenarios**:
 
@@ -121,7 +121,7 @@ Downloaded installers are kept after installation for potential offline re-insta
 - **FR-010**: System MUST follow HTTP redirects (up to 10 hops). If exceeded, report error.
 - **FR-011**: System MUST report download errors with the URL and HTTP status code
 - **FR-012**: System MUST support cancellation — stop downloading when the user cancels. The download manager itself enforces sequential downloads (one at a time); concurrent requests are queued or rejected.
-- **FR-013**: System MUST support configurable bandwidth throttling (bytes/sec, 0 = unlimited). Measured as a 5-second rolling average.
+- **FR-013**: System MUST support configurable bandwidth throttling (bytes/sec, 0 = unlimited). The download loop sleeps after each chunk, so the cumulative rate (all bytes over all elapsed time) stays at or below the limit. The 5-second rolling window only feeds the reported progress speed.
 - **FR-014**: System MUST retain downloaded installers after installation by default. Download directory is flat: `{download_dir}/{filename}`.
 - **FR-015**: System MUST support configurable auto-purge of installers older than N days (default: 30, 0 = disabled). Purge logic lives in the download manager module but is only invoked by the background service (spec 016).
 - **FR-016**: System MUST only run auto-purge when the application is active (background/tray mode). The download manager exposes a `purge()` method; the caller decides when to invoke it.

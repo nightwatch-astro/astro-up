@@ -408,6 +408,16 @@ mod tests {
     }
 
     #[test]
+    fn gap_just_above_one_millisecond_sleeps_even_when_it_rounds_to_one() {
+        // The gap is 1.0000001 ms. It is above the cutoff before rounding, and a
+        // Duration rounds it to exactly 1 ms, so comparing after rounding would skip it.
+        assert_eq!(
+            throttle_delay(10_000, Duration::ZERO, 9_999_999),
+            Duration::from_millis(1)
+        );
+    }
+
+    #[test]
     fn gap_above_one_millisecond_sleeps() {
         let delay = throttle_delay(2, Duration::ZERO, 1000);
         assert!(
