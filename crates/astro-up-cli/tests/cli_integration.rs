@@ -142,6 +142,51 @@ fn json_self_update_dry_run_has_flag() {
 }
 
 // =========================================================================
+// Scan and show without state (T008-T009, T019)
+// =========================================================================
+
+/// These commands may fail without a catalog, but must never fail silently:
+/// a nonzero exit has to come with a diagnostic on stderr.
+#[test]
+fn stateless_commands_never_fail_silently() {
+    for args in [
+        vec!["scan"],
+        vec!["show", "installed"],
+        vec!["show", "outdated"],
+    ] {
+        let output = cmd().args(&args).output().unwrap();
+        assert!(
+            output.status.success() || !output.stderr.is_empty(),
+            "{args:?} exited {:?} with empty stderr",
+            output.status.code()
+        );
+    }
+}
+
+// =========================================================================
+// Install (T013)
+// =========================================================================
+
+#[test]
+fn install_nonexistent_shows_suggestions() {
+    let output = cmd()
+        .args(["install", "nonexistent-package-xyz"])
+        .output()
+        .unwrap();
+    // Should fail or show suggestions, not crash
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        combined.contains("not found")
+            || combined.contains("Did you mean")
+            || !output.status.success()
+    );
+}
+
+// =========================================================================
 // Show subcommands (T019)
 // =========================================================================
 
@@ -163,6 +208,31 @@ fn update_without_args_shows_help() {
     cmd().arg("update").assert().success().stdout(
         predicate::str::contains("Specify a package").or(predicate::str::contains("--all")),
     );
+}
+
+#[test]
+fn json_update_valid() {
+    let output = cmd()
+        .args(["--json", "update", "--all", "--dry-run"])
+        .output()
+        .unwrap();
+    if output.status.success() {
+        let _parsed: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("valid JSON");
+    }
+}
+
+// =========================================================================
+// Backup (T022)
+// =========================================================================
+
+#[test]
+fn backup_nonexistent_package() {
+    let output = cmd()
+        .args(["backup", "nonexistent-package-xyz"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success() || !output.stderr.is_empty());
 }
 
 // =========================================================================

@@ -794,9 +794,13 @@ mod tests {
             parsed: None,
         };
         let good = Version::parse("2.0.0");
+        let other_bad = Version {
+            raw: "xyz".into(),
+            parsed: None,
+        };
         assert!(!Version::is_major_upgrade(&bad, &good));
         assert!(!Version::is_major_upgrade(&good, &bad));
-        assert!(!Version::is_major_upgrade(&bad, &bad));
+        assert!(!Version::is_major_upgrade(&bad, &other_bad));
     }
 
     // --- PackageStatus::determine ---
