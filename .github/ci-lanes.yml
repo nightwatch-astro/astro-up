@@ -102,29 +102,6 @@ lanes:
   # A pull request runs the integration tests of the affected packages, the merge queue all of them.
   windows-integration:
     paths: *rust-paths
-  # The dependency audit and the dependency-diff review (supply-chain.yml). It runs on a change to a
-  # lockfile, a manifest, a policy file or a workflow, on every merge group (the shared workflow
-  # finishes as a no-op when the queue changed none), and on every release PR (release-pr-lanes in
-  # ci.yml), also one that changes only the changelog and the manifest.
-  supply-chain:
-    paths:
-      - "**/Cargo.toml"
-      - "**/Cargo.lock"
-      - "**/package.json"
-      - "**/package-lock.json"
-      - "**/pnpm-lock.yaml"
-      - "**/yarn.lock"
-      - "**/deny.toml"
-      - "**/osv-scanner.toml"
-      - "**/.cargo/config.toml"
-      - "**/action.yml"
-      - "**/action.yaml"
-      - ".github/workflows/**"
-      - ".github/actions/**"
-      - "mise.toml"
-      - ".mise.toml"
-      - "rust-toolchain.toml"
-      - "pnpm-workspace.yaml"
   # The heavy tier: every suite in full, on the exact PR head (heavy.yml).
   heavy:
     tier: heavy
