@@ -3,7 +3,7 @@
 
 //! Running-process detection via sysinfo.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
 
@@ -51,22 +51,23 @@ fn refreshed_system() -> System {
 fn find_processes(sys: &System, name: &str) -> Vec<ProcessInfo> {
     sys.processes()
         .values()
-        .filter(|p| {
-            if p.name().to_string_lossy().eq_ignore_ascii_case(name) {
-                return true;
-            }
-            // Fallback: match against the exe path filename (handles Linux
-            // 15-char comm truncation).
-            p.exe()
-                .and_then(|e| e.file_name())
-                .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(name))
-        })
+        .filter(|p| process_matches(&p.name().to_string_lossy(), p.exe(), name))
         .map(|p| ProcessInfo {
             name: p.name().to_string_lossy().into_owned(),
             pid: p.pid().as_u32(),
             exe_path: p.exe().map(PathBuf::from),
         })
         .collect()
+}
+
+/// Whether a process called `proc_name` with executable `exe` is the one the
+/// caller asked for. Both comparisons ignore ASCII case. The exe filename is a
+/// fallback for Linux, where the kernel truncates the comm name to 15 characters.
+fn process_matches(proc_name: &str, exe: Option<&Path>, wanted: &str) -> bool {
+    proc_name.eq_ignore_ascii_case(wanted)
+        || exe
+            .and_then(Path::file_name)
+            .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(wanted))
 }
 
 #[cfg(test)]
@@ -97,16 +98,27 @@ mod tests {
     }
 
     #[test]
-    fn nonexistent_process_returns_none() {
-        // A process name that will never exist.
-        let result = check_process_running("__astro_up_nonexistent_process_42__");
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn nonexistent_process_returns_empty_vec() {
-        let result = check_processes_running("__astro_up_nonexistent_process_42__");
-        assert_eq!(result.len(), 0, "{result:?}");
+    fn process_matches_by_name_or_exe_filename() {
+        let exe = Some(Path::new("/opt/astro/NINA-Long-Binary-Name.exe"));
+        // (comm name, exe, wanted, expected)
+        let cases: [(&str, Option<&Path>, &str, bool); 7] = [
+            ("NINA.exe", None, "NINA.exe", true),
+            ("NINA.exe", None, "nina.EXE", true),
+            // Linux truncates comm to 15 characters; the exe filename still matches.
+            ("NINA-Long-Bina", exe, "nina-long-binary-name.exe", true),
+            // The truncated comm alone is not the full name.
+            ("NINA-Long-Bina", None, "NINA-Long-Binary-Name.exe", false),
+            ("other", exe, "NINA.exe", false),
+            ("other", None, "NINA.exe", false),
+            ("", None, "", true),
+        ];
+        for (name, exe, wanted, expected) in cases {
+            assert_eq!(
+                process_matches(name, exe, wanted),
+                expected,
+                "name={name:?} exe={exe:?} wanted={wanted:?}"
+            );
+        }
     }
 
     #[test]
@@ -120,20 +132,13 @@ mod tests {
         let proc = sys.process(sysinfo::Pid::from_u32(own_pid));
         assert!(proc.is_some(), "own process should be visible via sysinfo");
 
-        // Now use the name-based API — case-insensitive.
+        // Match by name on the same snapshot. Case-insensitivity is covered by
+        // the `process_matches` table, so one scan is enough here.
         let own_name = proc.unwrap().name().to_string_lossy().to_string();
-        let matches = check_processes_running(&own_name);
+        let matches = find_processes(&sys, &own_name);
         assert!(
             matches.iter().any(|p| p.pid == own_pid),
             "should find own process by name"
-        );
-
-        // Verify case-insensitivity by uppercasing the name.
-        let upper = own_name.to_ascii_uppercase();
-        let matches_upper = check_processes_running(&upper);
-        assert!(
-            matches_upper.iter().any(|p| p.pid == own_pid),
-            "should find own process with uppercased name"
         );
     }
 }

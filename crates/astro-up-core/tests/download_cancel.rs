@@ -15,13 +15,15 @@ use astro_up_core::download::{DownloadManager, DownloadRequest};
 async fn cancel_leaves_part_file_and_returns_cancelled() {
     let server = MockServer::start().await;
 
-    // Slow response so we have time to cancel
+    // The response is delayed past the cancel point. The stream checks the
+    // token when the first chunk arrives, so the delay only needs to outlast
+    // the cancel; a longer one would just make the test wait.
     Mock::given(method("GET"))
         .and(path("/big.exe"))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_bytes(vec![0u8; 1024 * 1024]) // 1MB
-                .set_delay(std::time::Duration::from_secs(5)),
+                .set_delay(std::time::Duration::from_millis(300)),
         )
         .mount(&server)
         .await;
@@ -48,7 +50,7 @@ async fn cancel_leaves_part_file_and_returns_cancelled() {
 
     // Cancel after a short delay
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         cancel_clone.cancel();
     });
 
