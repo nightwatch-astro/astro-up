@@ -1,40 +1,54 @@
 # The lanes of ci.yml: one per gated job, and the job ids equal the lane names.
 # plan decides which lanes run on this event and tier (docs/plan.md in sjors-agentic/ci-workflows).
-# ci.yml narrows rust, windows-clippy and windows-unit further to the affected packages on a pull request.
+# ci.yml narrows rust, windows-clippy, windows-unit and windows-integration further to the affected
+# packages on a pull request.
+#
+# The Rust lanes take every path except the ones listed as "!" globs below, so a path nobody
+# classified (a new build input, a new config file, a new directory) runs the Rust lanes and never
+# loses coverage. Keep the "!" list in step with `ignore` in the affected step of ci.yml.
 lanes:
   pr-title:
     events: [pull_request]
   lint:
     tier: pr
     events: [pull_request]
-    paths:
-      - crates/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - clippy.toml
-      - .config/nextest.toml
-      - Taskfile.yml
-      - .github/ci-lanes.yml
-      - .github/workflows/ci.yml
-      - .github/workflows/windows.yml
-      - .github/workflows/heavy.yml
+    paths: &rust-paths
+      - "**"
+      - "!frontend/**"
+      - "!docs/**"
+      - "!specs/**"
+      - "!research/**"
+      - "!.specify/**"
+      - "!.claude/**"
+      - "!.codex/**"
+      - "!.pi/**"
+      - "!**/*.md"
+      - "!LICENSE*"
+      - "!.github/ISSUE_TEMPLATE/**"
+      - "!.github/CODEOWNERS"
+      - "!.github/renovate.json5"
+      - "!.github/release-families.yml"
+      - "!.github/workflows/codeql.yml"
+      - "!.github/workflows/docs.yml"
+      - "!.github/workflows/frontend.yml"
+      - "!.github/workflows/lifecycle-test.yml"
+      - "!.github/workflows/nightly.yml"
+      - "!.github/workflows/rc-gate.yml"
+      - "!.github/workflows/release.yml"
+      - "!.gitattributes"
+      - "!.gitignore"
+      - "!.pre-commit-config.yaml"
+      - "!.release-please-manifest.json"
+      - "!_typos.toml"
+      - "!opencode.json"
+      - "!release-please-config.json"
   rust:
-    paths:
-      - crates/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - clippy.toml
-      - .config/nextest.toml
-      - Taskfile.yml
-      - .github/ci-lanes.yml
-      - .github/workflows/ci.yml
-      - .github/workflows/windows.yml
-      - .github/workflows/heavy.yml
+    paths: *rust-paths
   frontend:
     paths:
       - frontend/**
+      # vite.config.ts reads the app version from the workspace Cargo.toml.
+      - Cargo.toml
       - .github/ci-lanes.yml
       - .github/workflows/ci.yml
       - .github/workflows/frontend.yml
@@ -42,46 +56,12 @@ lanes:
   windows-clippy:
     tier: pr
     events: [pull_request]
-    paths:
-      - crates/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - clippy.toml
-      - .config/nextest.toml
-      - Taskfile.yml
-      - .github/ci-lanes.yml
-      - .github/workflows/ci.yml
-      - .github/workflows/windows.yml
-      - .github/workflows/heavy.yml
+    paths: *rust-paths
   windows-unit:
-    paths:
-      - crates/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - clippy.toml
-      - .config/nextest.toml
-      - Taskfile.yml
-      - .github/ci-lanes.yml
-      - .github/workflows/ci.yml
-      - .github/workflows/windows.yml
-      - .github/workflows/heavy.yml
-  # The merge queue runs the integration tests on Windows; a pull request does not.
+    paths: *rust-paths
+  # A pull request runs the integration tests of the affected packages, the merge queue all of them.
   windows-integration:
-    tier: queue
-    paths:
-      - crates/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - clippy.toml
-      - .config/nextest.toml
-      - Taskfile.yml
-      - .github/ci-lanes.yml
-      - .github/workflows/ci.yml
-      - .github/workflows/windows.yml
-      - .github/workflows/heavy.yml
+    paths: *rust-paths
   # The heavy tier: every suite in full, on the exact PR head (heavy.yml).
   heavy:
     tier: heavy
