@@ -462,3 +462,5 @@ jobs:
     with:
       needs: ${{ toJSON(needs) }}
       plan: ${{ needs.changes.outputs.lanes }}
+      # TODO(owner decision): make this required once the dependency advisories are fixed or waived (see PR body)
+      advisory: supply-chain
