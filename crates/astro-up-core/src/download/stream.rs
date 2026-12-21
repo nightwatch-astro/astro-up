@@ -467,6 +467,7 @@ mod tests {
         let url = serve_chunks(vec![vec![1u8; 1024]; 3]).await;
         // No root certificates: this is plain HTTP, and loading the platform's roots costs ~50 ms.
         let client = reqwest::Client::builder()
+            .no_proxy()
             .tls_certs_only([])
             .build()
             .unwrap();
