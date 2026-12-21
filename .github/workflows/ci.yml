@@ -1,7 +1,6 @@
 # Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
 #
-# Pool routing is best-effort: when the pool is busy or unreachable, a routed job runs on
-# ubuntu-latest instead. The required check is "ci-gate / verdict". The gate never needs a selector.
+# The required check is "ci-gate / verdict".
 name: CI
 
 on:
@@ -23,15 +22,14 @@ concurrency:
 
 jobs:
   # Decides whether the heavy tier (docs/test-tiers.md) runs: on dispatch, the ci:heavy label
-  # and a release-please PR. The one heavy lane is hosted (Windows), so plan starts no selector.
-  # Pool routing for the other jobs stays with the per-job selectors below.
+  # and a release-please PR.
   heavy-plan:
     if: ${{ github.event.pull_request.draft != true }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions:
       contents: read
     with:
-      lanes: '{"lanes":{"heavy":{"tier":"heavy","class":"hosted"}}}'
+      lanes: '{"lanes":{"heavy":{"tier":"heavy"}}}'
       bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}
 
   # The plan: one boolean per gated job. A job runs when its paths changed, on every event.
@@ -97,50 +95,19 @@ jobs:
           echo "plan: $plan"
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
 
-  # One selector per heavy job (lint and the Linux tests), and one for the light class
-  # (the frontend). A failed selector falls back to ubuntu-latest. Drafts select nothing.
-  select-lint:
-    if: ${{ github.event.pull_request.draft != true }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
-    permissions: {}
-    with:
-      class: heavy
-      min-idle: 1 # one call per heavy job: lint
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-
-  select-rust:
-    if: ${{ github.event.pull_request.draft != true }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
-    permissions: {}
-    with:
-      class: heavy
-      min-idle: 1 # one call per heavy job: rust
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-
-  select-light:
-    if: ${{ github.event.pull_request.draft != true }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
-    permissions: {}
-    with:
-      class: light
-      min-idle: 1 # one call for the light jobs: frontend
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
-
   pr-title:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['pr-title'] }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/pr-title.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/pr-title.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions: {}
 
   # Fast path on Linux: fmt and clippy for the crates that build without the Windows-only GUI.
   # The recipe is in the Justfile.
   lint:
     name: Rust Lint
-    needs: [changes, select-lint]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
+    # Stays at v1.9.1: v3 lint.yml runs Task, and the repo has a Justfile only (needs Taskfile, grp-task).
     uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
@@ -150,14 +117,13 @@ jobs:
       # the Windows GUI: skip prek and run the recipe only.
       parts: '["lang"]'
       recipe: ci-lint-rust
-      runs-on: ${{ needs.select-lint.outputs.runs-on || '"ubuntu-latest"' }}
       timeout-minutes: 30
 
   rust:
     name: Rust Tests
-    needs: [changes, select-rust]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).rust }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions:
       contents: read
     with:
@@ -165,15 +131,14 @@ jobs:
       # Core and the CLI: the GUI crate and the app binary build on Windows only.
       args: -p astro-up-core -p astro-up-cli
       setup: '{"tools": "rust@stable"}'
-      runs-on: ${{ needs.select-rust.outputs.runs-on || '"ubuntu-latest"' }}
 
   # Local job: the Vue scripts (ESLint, vue-tsc, vite) have no shared block. It still uses
   # setup-ci for the toolchain, the pnpm store and the install.
   frontend:
     name: Frontend Checks
-    needs: [changes, select-light]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).frontend }}
-    runs-on: ${{ fromJSON(needs.select-light.outputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
@@ -181,7 +146,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: sjors-agentic/ci-workflows/actions/setup-ci@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+      - uses: sjors-agentic/ci-workflows/actions/setup-ci@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
         with:
           tools: node@22
           install-dirs: '["frontend"]'
@@ -191,7 +156,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         run: pnpm lint
         working-directory: frontend
-      - uses: sjors-agentic/ci-workflows/actions/test@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+      - uses: sjors-agentic/ci-workflows/actions/test@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
         with:
           runner: vitest
           working-directory: frontend
@@ -199,7 +164,7 @@ jobs:
         working-directory: frontend
 
   # Local job: the Windows leg builds the Tauri crate, which needs a dummy sidecar file before
-  # cargo runs. It stays hosted: no pool runner is Windows. Its sccache saves from pull requests
+  # cargo runs. Its sccache saves from pull requests
   # on purpose: no run on main warms the cache. grp-v2.18 decides on a shared Windows cache policy.
   windows-unit:
     name: Windows Unit Tests
@@ -248,7 +213,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, pr-title, lint, rust, frontend, windows-unit, heavy]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
