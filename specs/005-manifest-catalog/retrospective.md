@@ -47,8 +47,8 @@ None required. All findings were implementation-level and have been fixed.
 | FR-012 (single catalog file) | IMPLEMENTED | Architecture | Single fetch, single .db file |
 | FR-013 (schema version check) | IMPLEMENTED | `reader.rs:15,43-48` | Exact match SUPPORTED_SCHEMA = "1" |
 | FR-014 (alias normalization) | PARTIAL | astro-up-manifests#79, #80 | Client queries FTS5 correctly; compiler normalization pending |
-| SC-001 (<10ms load) | MODIFIED | No benchmark | Fixture too small for meaningful timing; deferred to production catalog |
-| SC-002 (<50ms search) | MODIFIED | No benchmark | Same as SC-001 |
+| SC-001 (former target <10ms load) | MODIFIED | No benchmark | Fixture too small for meaningful timing; deferred to production catalog |
+| SC-002 (former target <50ms search) | MODIFIED | No benchmark | Same as SC-001 |
 | SC-003 (sig rejection 100%) | IMPLEMENTED | 3 integration tests | Valid, tampered, missing sig |
 | SC-004 (ETag avoids re-download) | IMPLEMENTED | `fetch.rs` | 304 → Unchanged |
 
@@ -60,8 +60,8 @@ None required. All findings were implementation-level and have been fixed.
 
 | Criterion | Result | Notes |
 |-----------|--------|-------|
-| SC-001: Catalog load <10ms | DEFERRED | Fixture catalog (5 packages) loads in <1ms. Production benchmark deferred. |
-| SC-002: FTS5 search <50ms | DEFERRED | Fixture search is sub-millisecond. Production benchmark deferred. |
+| SC-001: Catalog load (former target <10ms) | DEFERRED | Fixture catalog (5 packages) loads in <1ms. Production benchmark deferred. |
+| SC-002: FTS5 search (former target <50ms) | DEFERRED | Fixture search is sub-millisecond. Production benchmark deferred. |
 | SC-003: Invalid sigs rejected 100% | PASS | Tested: tampered data, missing .minisig |
 | SC-004: ETag avoids re-downloads | PASS | 304 handling implemented, tested via mock patterns |
 

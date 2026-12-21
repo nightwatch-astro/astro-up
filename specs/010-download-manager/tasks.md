@@ -86,7 +86,7 @@
 
 ## Phase 6: User Story 4 — Bandwidth Throttling (Priority: P4)
 
-**Goal**: Configurable download speed limit, sleep after each chunk so the cumulative rate stays at or below the limit (the original goal was "within 10% accuracy")
+**Goal**: Configurable download speed limit, after each chunk, sleep for the lead over the limit when it exceeds 1 ms (the original goal was "within 10% accuracy")
 
 > **Amendment 2026-12-21 (owner decision 10:40Z):** the 10% wall-clock check was replaced by unit tests of `throttle_delay` (see T020).
 

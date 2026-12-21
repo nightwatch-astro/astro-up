@@ -42,7 +42,7 @@
 
 ## R4: Bandwidth Throttling Approach
 
-**Decision**: Sleep-between-chunks with a rolling window, not a token bucket crate.
+**Decision**: Sleep-between-chunks against cumulative bytes over elapsed time, not a token bucket crate. A rolling window only feeds the reported speed.
 
 **Rationale**: For sequential downloads with a 64KB chunk size, the simplest approach is:
 1. After each chunk write, check elapsed time vs. expected time at the throttle rate

@@ -119,7 +119,7 @@ No further spec changes needed.
 
 2. **Drop guard for sequential lock** — `DownloadGuard` ensures the AtomicBool lock is released even on panic. Clean pattern for any single-resource guard.
 
-3. **Sleep-between-chunks throttle** — No external crate needed. Simple, accurate (within 10%), and easy to reason about. Better than token bucket for single-consumer file downloads.
+3. **Sleep-between-chunks throttle** — No external crate needed. Simple, paces on cumulative bytes and elapsed time (the original "within 10%" target was retired on 2026-12-21), and easy to reason about. Better than token bucket for single-consumer file downloads.
 
 ## Constitution Compliance
 
