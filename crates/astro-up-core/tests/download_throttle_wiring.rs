@@ -54,7 +54,7 @@ async fn a_configured_limit_makes_the_download_loop_wait() {
         DownloadResult::Success {
             bytes_downloaded, ..
         } => assert_eq!(bytes_downloaded, 2 * 1024),
-        other => panic!("expected Success, got {other:?}"),
+        other @ DownloadResult::Cached { .. } => panic!("expected Success, got {other:?}"),
     }
 
     assert!(
