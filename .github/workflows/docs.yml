@@ -53,7 +53,7 @@ jobs:
   # The deploy job holds the `pages` lock itself and never cancels a deployment.
   deploy:
     needs: build
-    uses: sjors-agentic/ci-workflows/.github/workflows/pages-deploy.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/pages-deploy.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions:
       pages: write
       id-token: write
