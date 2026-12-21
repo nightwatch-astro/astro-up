@@ -3,8 +3,9 @@
 # The heavy tier (T3): the full suite, every package and every test, on the exact head commit. It runs on
 # dispatch, the ci:heavy label, the nightly schedule and the release PR, so a break anywhere blocks a
 # release. heavy-gate needs every leg except the advisory MSRV check, so rc-gate's check of
-# "heavy / heavy-gate" certifies the full suite. The dependency audit and the dependency-diff review
-# run in ci.yml (supply-chain), which a release PR always selects.
+# "heavy / heavy-gate" certifies the full suite. A release PR does not run the dependency audit or the
+# dependency-diff review: only nightly.yml calls supply-chain. Auditing the exact head of a release PR
+# needs a ref input in the shared supply-chain.yml, which v3.0.0 does not have.
 #
 # The nightly run (default branch) also saves the Cargo caches that pull requests restore: the Windows
 # legs here are the same workflow and the same cache keys that ci.yml uses. Routing is best-effort: every
