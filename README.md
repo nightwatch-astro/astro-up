@@ -49,10 +49,10 @@ they work offline.
 ## Development
 
 ```sh
-just setup    # Install frontend deps, verify toolchain
-just dev      # Start Tauri dev server with hot-reload
-just test     # Rust + Vue tests
-just check    # All quality checks (matches CI)
+task setup    # Install frontend deps, verify toolchain
+task dev      # Start Tauri dev server with hot-reload
+task test     # Rust + Vue tests
+task check    # All quality checks (matches CI)
 ```
 
 See the [Development Setup](https://nightwatch-astro.github.io/astro-up/guide/development) guide for prerequisites and workflow.

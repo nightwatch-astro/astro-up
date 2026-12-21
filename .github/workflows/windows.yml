@@ -1,0 +1,101 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
+# One Windows suite of the workspace: clippy, the unit tests, the integration tests or the MSRV check.
+# ci.yml calls the first three per lane and heavy.yml calls all four in full, so the nightly run (default branch) saves the same
+# Cargo cache that a pull request restores. setup-ci keys that cache by the job id (`windows`) and the
+# `cache-key` (the suite), and only trusted runs save it. Routing is best-effort: the hosted
+# windows-latest image is the only runner this repository uses for Windows.
+#
+# Local workflow, not a shared block: the Tauri crate needs a dummy sidecar file before cargo runs, and
+# the integration tests need the catalog fixture (sqlite through choco).
+name: windows
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: clippy, unit, integration or msrv. msrv runs a locked, all-features cargo check of the whole workspace on the rust-version that Cargo.toml declares, and ignores scope and tests.
+        type: string
+        required: true
+      scope:
+        description: 'Cargo package selection, for example "-p astro-up-core" or "--workspace --exclude astro-up". The default is the whole workspace, which the merge queue and the heavy tier run.'
+        type: string
+        default: --workspace --exclude astro-up
+      tests:
+        description: 'Cargo test targets for the integration suite, for example "--test cli_json". Empty runs every integration test target of the selected packages.'
+        type: string
+        default: ""
+      heavy-tier:
+        description: Run as part of the heavy tier. On a pull request it tests the head commit, which rc-gate certifies, not the merge commit.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # TODO(owner decision): make this required once rust-version matches the real minimum (see PR body)
+    # The MSRV check is advisory until then: its failure does not fail the calling workflow.
+    continue-on-error: ${{ inputs.suite == 'msrv' }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      SUITE: ${{ inputs.suite }}
+      SCOPE: ${{ inputs.scope }}
+      TESTS: ${{ inputs.tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.heavy-tier && (github.event.pull_request.head.sha || github.sha) || '' }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      # Cargo dependencies and target/ through rust-cache, nextest through taiki-e. No project install.
+      - uses: sjors-agentic/ci-workflows/actions/setup-ci@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        with:
+          install: none
+          cargo-tools: ${{ (inputs.suite == 'unit' || inputs.suite == 'integration') && 'cargo-nextest' || '' }}
+          cache-key: ${{ inputs.suite }}
+      - name: Create dummy sidecar for Tauri build.rs validation
+        run: |
+          mkdir -p crates/astro-up-gui/binaries
+          touch crates/astro-up-gui/binaries/astro-up-cli-x86_64-pc-windows-msvc.exe
+      - name: Build test fixture catalog
+        if: ${{ inputs.suite == 'integration' }}
+        run: |
+          choco install sqlite -y --no-progress
+          sqlite3 crates/astro-up-cli/tests/fixtures/test-catalog.db < crates/astro-up-cli/tests/fixtures/build_catalog.sql
+      # SCOPE and TESTS are lists of cargo arguments built by ci.yml from package names and test file
+      # names in the repository, never from the PR title or body.
+      - name: Run ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          read -r -a scope <<<"$SCOPE"
+          read -r -a tests <<<"$TESTS"
+          # Explicit targets (a pull request that edits test files alone) may hold no runnable test, for
+          # example an #[ignore]d helper; nextest fails an empty run unless told otherwise. A run without
+          # targets is the full integration suite and stays strict.
+          if [ "${#tests[@]}" -gt 0 ]; then tests+=(--no-tests=pass); else tests=(--test '*'); fi
+          case "$SUITE" in
+            clippy) cargo clippy "${scope[@]}" --all-targets -- -D warnings ;;
+            unit) cargo nextest run "${scope[@]}" --lib --bins ;;
+            integration) cargo nextest run "${scope[@]}" "${tests[@]}" ;;
+            msrv)
+              # The release certification: the lockfile must build on the declared minimum Rust version.
+              msrv=$(sed -nE 's/^rust-version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n 1)
+              [ -n "$msrv" ] || { echo "::error::Cargo.toml declares no rust-version"; exit 1; }
+              echo "Checking on Rust $msrv"
+              rustup toolchain install "$msrv" --profile minimal --no-self-update
+              cargo "+$msrv" check --workspace --all-features --locked
+              ;;
+            *) echo "::error::suite must be clippy, unit, integration or msrv, not '$SUITE'"; exit 1 ;;
+          esac
+      - name: Report the advisory MSRV failure
+        if: ${{ failure() && inputs.suite == 'msrv' }}
+        run: echo "::warning::The MSRV check failed. It is advisory until rust-version matches the real minimum."

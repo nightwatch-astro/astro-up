@@ -7,8 +7,9 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 # Tests that invoke the astro-up binary share a data directory and file lock.
 # Run them serially to avoid "another instance is running" lock contention.
 # Also give them a longer timeout since they spawn processes and hit the network.
+# cli_lifecycle_test spawns no binary (it only snapshots serialization), so it stays out of this group.
 [[profile.default.overrides]]
-filter = "binary(cli_json) | binary(cli_integration) | binary(cli_lifecycle_test) | binary(cli_show)"
+filter = "binary(cli_json) | binary(cli_integration) | binary(cli_show)"
 threads-required = 1
 test-group = "serial-cli"
 slow-timeout = { period = "60s", terminate-after = 2 }
