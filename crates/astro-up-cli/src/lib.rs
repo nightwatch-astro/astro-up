@@ -267,6 +267,64 @@ pub async fn run(cli: Cli, cancel: CancellationToken) -> Result<()> {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
+
+    /// clap's own consistency check over the whole command tree (duplicate flags,
+    /// bad defaults, conflicting groups). Runs on every platform, in-process.
+    #[test]
+    fn cli_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    /// The visible command names are exactly these, so hiding one (it would still
+    /// parse) fails here. Compared by name, not as substrings of the help text.
+    #[test]
+    fn help_lists_every_command() {
+        fn visible(cmd: &clap::Command) -> Vec<String> {
+            let mut names: Vec<String> = cmd
+                .get_subcommands()
+                .filter(|c| !c.is_hide_set())
+                .map(|c| c.get_name().to_string())
+                .collect();
+            names.sort();
+            names
+        }
+        let top = Cli::command();
+        assert_eq!(
+            visible(&top),
+            [
+                "backup",
+                "catalog",
+                "config",
+                "install",
+                "lifecycle-test",
+                "restore",
+                "scan",
+                "search",
+                "self-update",
+                "show",
+                "update",
+            ]
+        );
+        let show = top.find_subcommand("show").unwrap();
+        assert_eq!(visible(show), ["all", "backups", "installed", "outdated"]);
+    }
+
+    #[test]
+    fn missing_required_args_are_rejected_by_the_parser() {
+        use clap::error::ErrorKind;
+        for args in [["astro-up-cli", "install"], ["astro-up-cli", "search"]] {
+            let err = Cli::try_parse_from(args).err().expect("parse must fail");
+            assert_eq!(err.kind(), ErrorKind::MissingRequiredArgument, "{args:?}");
+        }
+        let err = Cli::try_parse_from(["astro-up-cli", "config"])
+            .err()
+            .expect("parse must fail");
+        assert_eq!(
+            err.kind(),
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
+    }
 
     #[test]
     fn cli_parses_show_command() {

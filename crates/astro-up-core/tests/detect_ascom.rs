@@ -1,7 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-
 // Copyright (C) 2024-2026 Sjors Robroek
 // SPDX-License-Identifier: AGPL-3.0-only
+
+//! Off Windows, ASCOM detection reports `Unavailable` (the scanner records a diagnostic
+//! only for that variant), not `NotInstalled`.
+
+#![cfg(not(windows))]
 
 use astro_up_core::detect::DetectionResult;
 use astro_up_core::types::{DetectionConfig, DetectionMethod};
@@ -20,23 +24,6 @@ fn ascom_config(key: &str) -> DetectionConfig {
         inf_name: None,
         fallback: None,
     }
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn ascom_missing_platform_returns_not_installed() {
-    // Most Windows CI runners don't have ASCOM Platform installed
-    // This should return NotInstalled (no HKLM\SOFTWARE\ASCOM key)
-    let config = ascom_config("Camera Drivers/ASCOM.Simulator.Camera");
-    let result = astro_up_core::detect::ascom::detect(&config).await;
-
-    // Either NotInstalled (no ASCOM) or Installed (if ASCOM happens to be there)
-    assert!(matches!(
-        result,
-        DetectionResult::NotInstalled
-            | DetectionResult::Installed { .. }
-            | DetectionResult::InstalledUnknownVersion { .. }
-    ));
 }
 
 #[cfg(not(windows))]
