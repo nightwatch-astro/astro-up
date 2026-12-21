@@ -17,7 +17,7 @@
 ## Requirement Clarity
 
 - [x] CHK007 - Is "configurable request timeouts" specified with separate connect vs read timeout? [Clarity, Spec §FR-009] — Connect 10s, read 30s
-- [x] CHK008 - Is throttle measurement window defined? [Clarity, Spec §SC-005] — 5-second rolling average
+- [x] CHK008 - Is throttle measurement window defined? [Clarity, Spec §SC-005] — amended 2026-12-21: throttling uses cumulative bytes over elapsed time. The 5-second rolling window only feeds the reported speed
 - [x] CHK009 - Is disk space check specified for unknown file size? [Clarity, Spec §FR-017] — Skip check when Content-Length unknown
 - [x] CHK010 - Are progress events specified for very slow downloads? [Clarity, Spec §SC-004] — Emit at least once per second; with no data, emit with current bytes_downloaded unchanged
 

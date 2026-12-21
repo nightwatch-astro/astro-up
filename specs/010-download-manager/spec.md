@@ -64,7 +64,7 @@ A user configures a download speed limit in settings. During imaging sessions, l
 
 **Why this priority**: Astrophotography sessions rely on network stability. Unthrottled downloads can disrupt active imaging.
 
-**Independent Test**: Set a 1MB/s limit, start a download, verify actual throughput stays near the limit.
+**Independent Test**: Set a 1MB/s limit, start a download, run the `throttle_delay` unit tests: after each chunk, sleep for the lead over the limit when that lead exceeds 1 ms.
 
 **Acceptance Scenarios**:
 
@@ -121,7 +121,7 @@ Downloaded installers are kept after installation for potential offline re-insta
 - **FR-010**: System MUST follow HTTP redirects (up to 10 hops). If exceeded, report error.
 - **FR-011**: System MUST report download errors with the URL and HTTP status code
 - **FR-012**: System MUST support cancellation — stop downloading when the user cancels. The download manager itself enforces sequential downloads (one at a time); concurrent requests are queued or rejected.
-- **FR-013**: System MUST support configurable bandwidth throttling (bytes/sec, 0 = unlimited). Measured as a 5-second rolling average.
+- **FR-013**: System MUST support configurable bandwidth throttling (bytes/sec, 0 = unlimited). The download loop works out how far ahead of the limit the transfer is (bytes since the stream started over elapsed time) and sleeps for that lead when it exceeds 1 ms. The 5-second rolling window feeds progress reporting (speed and estimated time remaining), not pacing.
 - **FR-014**: System MUST retain downloaded installers after installation by default. Download directory is flat: `{download_dir}/{filename}`.
 - **FR-015**: System MUST support configurable auto-purge of installers older than N days (default: 30, 0 = disabled). Purge logic lives in the download manager module but is only invoked by the background service (spec 016).
 - **FR-016**: System MUST only run auto-purge when the application is active (background/tray mode). The download manager exposes a `purge()` method; the caller decides when to invoke it.
@@ -145,7 +145,9 @@ Downloaded installers are kept after installation for potential offline re-insta
 - **SC-002**: Hash verification adds less than 1 second overhead for files under 500MB
 - **SC-003**: Resume saves download time proportional to the already-downloaded portion
 - **SC-004**: Progress events are emitted at least once per second during active downloads
-- **SC-005**: Bandwidth throttling stays within 10% of the configured limit (measured as 5-second rolling average)
+- **SC-005**: Bandwidth throttling paces the download after each chunk: it sleeps for the lead over the limit (cumulative bytes over elapsed time) when that lead exceeds about 1 ms. A gap of about 1 ms or less is not slept. The check uses floating-point seconds, so the cutoff is approximate. `throttle_delay` in `download/stream.rs` computes the sleep and is unit-tested. A mock-time test in `download/stream.rs` serves three chunks and checks that the loop passes cumulative bytes to `throttle_delay`: 3 KiB at 1 KiB/s paces to about 3 s of paused tokio time, in a few milliseconds of real time.
+
+  > **Amendment 2026-12-21 (owner decision 10:40Z):** SC-005 said "within 10% of the configured limit (measured as 5-second rolling average)". The check was a 5 s download of 500 KB. `download_throttle.rs` was deleted, and the pacing rule is now unit-tested through `throttle_delay`. A mock-time multi-chunk test in `stream.rs` covers the call-site wiring.
 
 ## Default Values
 

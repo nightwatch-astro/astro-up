@@ -86,14 +86,17 @@
 
 ## Phase 6: User Story 4 — Bandwidth Throttling (Priority: P4)
 
-**Goal**: Configurable download speed limit, smooth throttling within 10% accuracy
+**Goal**: Configurable download speed limit, after each chunk, sleep for the lead over the limit when it exceeds 1 ms (the original goal was "within 10% accuracy")
 
-**Independent Test**: Set 1MB/s limit, download 5MB file, verify elapsed time is ~5 seconds (within 10%)
+> **Amendment 2026-12-21 (owner decision 10:40Z):** the 10% wall-clock check was replaced by unit tests of `throttle_delay` (see T020).
+
+**Independent Test**: Unit tests of `throttle_delay` (amended 2026-12-21; the 5 s download test was deleted)
 
 ### Implementation for User Story 4
 
 - [x] T019 [US4] Implement bandwidth throttling in `crates/astro-up-core/src/download/stream.rs`: after each chunk write, calculate expected elapsed time at configured rate (`bytes_so_far / max_bytes_per_sec`), if ahead of schedule sleep via `tokio::time::sleep()`. Track speed using `VecDeque<(Instant, u64)>` rolling window (5 seconds). Skip throttle when `download_speed_limit == 0`
 - [x] T020 [US4] Integration test for throttle in `crates/astro-up-core/tests/download_throttle.rs`: set `download_speed_limit` to 100KB/s, download a 500KB file from wiremock, assert elapsed time is 4.5–5.5 seconds (10% tolerance per SC-005), assert progress events report speed near 100KB/s
+  - Amendment 2026-12-21 (owner decision 10:40Z): replaced. The 5 s wall-clock test was deleted. `throttle_delay(bytes, elapsed, limit)` was extracted into `stream.rs` and unit-tested instead, so SC-005 needs no 5 s download. A mock-time test in `stream.rs` (three chunks, paused tokio clock) checks that the loop paces on cumulative bytes.
 
 **Checkpoint**: US4 complete — downloads respect bandwidth limits
 

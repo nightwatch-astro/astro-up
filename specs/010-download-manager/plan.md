@@ -15,7 +15,7 @@ HTTP download manager for astro-up-core: streaming downloads with SHA256 verific
 **Testing**: cargo test + `wiremock` for HTTP server simulation, `tempfile` for filesystem tests, `insta` for snapshots
 **Target Platform**: Windows primary, cross-platform CI (macOS, Linux)
 **Project Type**: Library (astro-up-core crate)
-**Performance Goals**: 80% bandwidth utilization (SC-001), <1s hash overhead for 500MB (SC-002), progress events ≥1/sec (SC-004), throttle within 10% (SC-005)
+**Performance Goals**: 80% bandwidth utilization (SC-001), <1s hash overhead for 500MB (SC-002), progress events ≥1/sec (SC-004), throttle paces to the limit after each chunk (SC-005)
 **Constraints**: Sequential downloads (one at a time), streaming (no full-body buffering), 64KB chunk size
 **Scale/Scope**: ~100 packages, largest installer ~500MB (NINA)
 
@@ -121,14 +121,14 @@ No violations — all complexity gates pass.
 
 **Goal**: Bandwidth control, user cancellation, and robustness.
 
-1. Bandwidth throttling — sleep-between-chunks with 5-second rolling window
+1. Bandwidth throttling — sleep-between-chunks against cumulative bytes over elapsed time (the 5-second rolling window only feeds the reported speed)
 2. Cancellation — CancellationToken check after each chunk, leave .part on cancel
 3. Disk space check — sysinfo available space before download
 4. Rename retry — 3 attempts with 1-second delay for Windows file locks
 5. Download directory auto-creation (FR-019)
 6. Indeterminate progress (no Content-Length) — total_bytes=0, skip disk check
 7. Sequential download enforcement — AtomicBool guard, return DownloadInProgress error
-8. Integration tests: throttle accuracy, cancellation, disk space, rename retry
+8. Integration tests: cancellation, disk space, rename retry
 
 ### Phase D: Purge + Cleanup
 

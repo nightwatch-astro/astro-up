@@ -63,7 +63,7 @@ No further spec changes needed.
 | SC-002 | NOT TESTED | <1s hash for 500MB — benchmark, not functional test |
 | SC-003 | IMPLEMENTED | `download_resume.rs` — verifies only remaining bytes fetched |
 | SC-004 | IMPLEMENTED | `stream.rs:247` — 100ms/64KB emission interval |
-| SC-005 | IMPLEMENTED | `download_throttle.rs` — 10% tolerance verified |
+| SC-005 | IMPLEMENTED | `stream.rs` `throttle_delay` unit tests plus a mock-time test in `stream.rs` that serves three chunks and checks the loop paces on cumulative bytes (amended 2026-12-21; the 5 s `download_throttle.rs` was deleted) |
 
 **Spec Adherence**: (22 + 2 modified) / 24 = **95%**
 
@@ -75,7 +75,7 @@ No further spec changes needed.
 | SC-002 | <1s hash 500MB | Untested | sha2 streaming hash — negligible overhead by design |
 | SC-003 | Resume saves time | PASS | Resume test verifies byte count |
 | SC-004 | Progress ≥1/sec | PASS | 100ms interval in code |
-| SC-005 | Throttle ±10% | PASS | Test: 500KB at 100KB/s = 5.0s (4.5-6.0 range) |
+| SC-005 | Throttle paces to the limit after each chunk | PASS | `throttle_delay` unit tests in `stream.rs` (amended 2026-12-21; the 500KB at 100KB/s test was deleted) |
 
 ## Architecture Drift
 
@@ -119,7 +119,7 @@ No further spec changes needed.
 
 2. **Drop guard for sequential lock** — `DownloadGuard` ensures the AtomicBool lock is released even on panic. Clean pattern for any single-resource guard.
 
-3. **Sleep-between-chunks throttle** — No external crate needed. Simple, accurate (within 10%), and easy to reason about. Better than token bucket for single-consumer file downloads.
+3. **Sleep-between-chunks throttle** — No external crate needed. Simple, paces on cumulative bytes and elapsed time (the original "within 10%" target was retired on 2026-12-21), and easy to reason about. Better than token bucket for single-consumer file downloads.
 
 ## Constitution Compliance
 
@@ -177,7 +177,6 @@ Original: 31 tasks → consolidated to 29 during analyze. All 29 completed.
 | tests/download_basic.rs | 6 tests: basic, error, lock, dir, redirects | ~300 |
 | tests/download_hash.rs | 4 tests: correct/wrong/no hash, 304 cached | ~175 |
 | tests/download_resume.rs | 4 tests: 206 resume, 200 restart, disabled, freshness | ~230 |
-| tests/download_throttle.rs | 2 tests: throttle accuracy, unlimited | ~110 |
 | tests/download_purge.rs | 4 tests: old/recent, disabled, .part skip, empty | ~95 |
 | tests/download_cancel.rs | 1 test: cancel preserves .part | ~65 |
 
