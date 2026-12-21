@@ -98,3 +98,35 @@ fn snapshot_lifecycle_report_toml_config() {
     let toml = astro_up_core::lifecycle::LifecycleRunner::config_to_toml(&config);
     insta::assert_snapshot!("lifecycle_detection_toml", toml);
 }
+
+#[test]
+fn snapshot_lifecycle_fail_report_json() {
+    let report = LifecycleReport {
+        package_id: "test-pkg".into(),
+        version: "1.0.0".into(),
+        phases: vec![
+            PhaseResult {
+                phase: "download".into(),
+                status: PhaseStatus::Pass,
+                duration: Duration::from_millis(100),
+                exit_code: None,
+                logs: vec!["https://example.com/test.exe".into()],
+                warnings: vec![],
+            },
+            PhaseResult {
+                phase: "detect".into(),
+                status: PhaseStatus::Fail,
+                duration: Duration::from_millis(50),
+                exit_code: None,
+                logs: vec![],
+                warnings: vec!["no detection signatures found".into()],
+            },
+        ],
+        discovered_config: None,
+        wmi_snapshot: None,
+        overall_status: LifecycleStatus::Fail,
+    };
+
+    let json = serde_json::to_string_pretty(&report).unwrap();
+    insta::assert_snapshot!("lifecycle_fail_report_json", json);
+}

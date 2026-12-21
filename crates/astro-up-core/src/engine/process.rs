@@ -123,22 +123,15 @@ mod tests {
 
     #[test]
     fn finds_current_process() {
-        // The test runner itself should be discoverable.
-        // The binary is named something like `astro_up_core-<hash>` but we
-        // cannot predict the exact name.  Instead, look up by our own PID
-        // to verify the machinery works end-to-end.
+        // The test binary's name is not predictable, so look it up by the
+        // filename of its own executable and expect to find our own PID.
         let own_pid = std::process::id();
-        let sys = refreshed_system();
-        let proc = sys.process(sysinfo::Pid::from_u32(own_pid));
-        assert!(proc.is_some(), "own process should be visible via sysinfo");
-
-        // Match by name on the same snapshot. Case-insensitivity is covered by
-        // the `process_matches` table, so one scan is enough here.
-        let own_name = proc.unwrap().name().to_string_lossy().to_string();
-        let matches = find_processes(&sys, &own_name);
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+        let matches = check_processes_running(&name);
         assert!(
             matches.iter().any(|p| p.pid == own_pid),
-            "should find own process by name"
+            "should find own process {name} in {matches:?}"
         );
     }
 }
