@@ -634,12 +634,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join("Profiles")).unwrap();
 
-        let zip = make_traversal_zip(tmp.path(), "Profiles/../../etc/passwd");
+        let zip = make_traversal_zip(tmp.path(), "Profiles/../escaped.txt");
         let result = restore(&zip, None).await;
 
-        // Should succeed (skips malicious entry) but not create the file
+        // Should succeed (skips malicious entry). One `..` from `<tmp>/Profiles` lands
+        // on `<tmp>/escaped.txt`, which is inside the tempdir, so a regression is observable.
         assert!(result.is_ok());
-        assert!(!tmp.path().join("etc/passwd").exists());
+        assert!(!tmp.path().join("escaped.txt").exists());
     }
 
     #[tokio::test]
