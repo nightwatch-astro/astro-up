@@ -465,7 +465,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_loop_paces_on_cumulative_bytes_across_chunks() {
         let url = serve_chunks(vec![vec![1u8; 1024]; 3]).await;
-        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        // No root certificates: this is plain HTTP, and loading the platform's roots costs ~50 ms.
+        let client = reqwest::Client::builder()
+            .tls_certs_only([])
+            .build()
+            .unwrap();
+        let response = client.get(url).send().await.unwrap();
         let dir = tempfile::tempdir().unwrap();
         let (tx, _rx) = tokio::sync::broadcast::channel(8);
         let mut hasher = Sha256::new();
