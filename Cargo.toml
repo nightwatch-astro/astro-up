@@ -100,3 +100,12 @@ astro-up-core = { path = "crates/astro-up-core" }
 insta = { version = "1", features = ["json", "toml", "redactions"] }
 pretty_assertions = "1"
 rstest = "0.26"
+
+# Dev builds keep line tables for backtraces and drop full debuginfo, and
+# dependencies drop it entirely. This shrinks target/ and the CI cache.
+# Release profile is unchanged.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
