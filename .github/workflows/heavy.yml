@@ -34,8 +34,8 @@ jobs:
           tools: rust@stable
           install: none
           cargo-tools: cargo-nextest
-      # The GUI crate and the app binary build on Windows only.
-      - run: cargo nextest run -p astro-up-core -p astro-up-cli
+      # Every package that builds on Linux: the GUI crate builds on Windows only, and the root package holds no code.
+      - run: cargo nextest run --workspace --exclude astro-up --exclude astro-up-gui
 
   frontend:
     name: Frontend Checks

@@ -7,12 +7,13 @@
 #
 # What runs where (docs/test-tiers.md in sjors-agentic/ci-workflows):
 #   pull request  lint, Rust tests on Linux and Windows (unit and integration) for the edited packages
-#                 and their dependents, Windows clippy, frontend tests for the affected files. A path
-#                 that no rule classifies runs every package.
+#                 and their dependents, Windows clippy, frontend tests for the affected files. A test
+#                 file edited alone runs its own test target. A path that no rule classifies, and a
+#                 package that no platform list maps, run everything.
 #   merge queue   the full suite: every Rust package on Linux and Windows, the Windows integration
 #                 tests and the whole frontend
-#   heavy tier    heavy.yml: the full suite again, on the exact PR head (ci:heavy label, release PR,
-#                 dispatch) and nightly in nightly.yml, which also warms the Windows cache
+#   heavy tier    heavy.yml: the full suite again, on the exact PR head (ci:heavy label, release PR, dispatch) and nightly in
+#                 nightly.yml, which also warms the Windows cache
 name: CI
 
 on:
@@ -48,6 +49,7 @@ jobs:
       linux-scope: ${{ steps.select.outputs.linux-scope }}
       windows-scope: ${{ steps.select.outputs.windows-scope }}
       integration-scope: ${{ steps.select.outputs.integration-scope }}
+      integration-tests: ${{ steps.select.outputs.integration-tests }}
       frontend-full: ${{ steps.select.outputs.frontend-full }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,8 +65,9 @@ jobs:
       #
       # The workspace root is itself a package (astro-up, no code), so affected maps every path that no
       # crate owns to it. select reads that as an unclassified path and runs everything. `ignore` lists
-      # the paths that cannot change a Rust build or test. Keep it equal to the "!" globs of the rust
-      # lanes in .github/ci-lanes.yml, or a lane could run with nothing to select.
+      # the known non-inputs, each by exact name (a test fixture such as crates/*/tests/fixtures/AGENTS.md
+      # is an input, so there is no `*.md` glob). Keep it equal to the "!" globs of the rust lanes in
+      # .github/ci-lanes.yml and to rust_non_input in select, or a lane could run with nothing to select.
       #
       # Two selections: the packages a pull request edits (affected), and those packages with every
       # transitive dependent (affected-dependents), so an API change in core also tests the CLI and GUI.
@@ -99,9 +102,17 @@ jobs:
             .claude/**
             .codex/**
             .pi/**
-            **/*.md
-            LICENSE*
-            .github/ISSUE_TEMPLATE/**
+            README.md
+            CHANGELOG.md
+            crates/astro-up-cli/CHANGELOG.md
+            crates/astro-up-core/CHANGELOG.md
+            crates/astro-up-gui/CHANGELOG.md
+            CLA.md
+            CLAUDE.md
+            CONTRIBUTING.md
+            LICENSE
+            .github/ISSUE_TEMPLATE/bug_report.yml
+            .github/ISSUE_TEMPLATE/feature_request.yml
             .github/CODEOWNERS
             .github/renovate.json5
             .github/release-families.yml
@@ -112,7 +123,6 @@ jobs:
             .github/workflows/nightly.yml
             .github/workflows/rc-gate.yml
             .github/workflows/release.yml
-            .gitattributes
             .gitignore
             .pre-commit-config.yaml
             .release-please-manifest.json
@@ -148,9 +158,17 @@ jobs:
             .claude/**
             .codex/**
             .pi/**
-            **/*.md
-            LICENSE*
-            .github/ISSUE_TEMPLATE/**
+            README.md
+            CHANGELOG.md
+            crates/astro-up-cli/CHANGELOG.md
+            crates/astro-up-core/CHANGELOG.md
+            crates/astro-up-gui/CHANGELOG.md
+            CLA.md
+            CLAUDE.md
+            CONTRIBUTING.md
+            LICENSE
+            .github/ISSUE_TEMPLATE/bug_report.yml
+            .github/ISSUE_TEMPLATE/feature_request.yml
             .github/CODEOWNERS
             .github/renovate.json5
             .github/release-families.yml
@@ -161,7 +179,6 @@ jobs:
             .github/workflows/nightly.yml
             .github/workflows/rc-gate.yml
             .github/workflows/release.yml
-            .gitattributes
             .gitignore
             .pre-commit-config.yaml
             .release-please-manifest.json
@@ -178,62 +195,156 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          # Linux builds the portable crates. Windows adds the Tauri crate. The root package astro-up
-          # holds no code and no tests. Only core and cli have integration tests (crates/*/tests).
+          # The known non-inputs, the same lists as the "!" globs in .github/ci-lanes.yml and the
+          # `ignore` of the affected steps. A path in none of them is unclassified and runs everything.
+          # rust_non_input: no Rust build or test reads it. frontend_non_input: no frontend build or test.
+          rust_non_input() {
+            case "$1" in
+              docs/* | specs/* | research/* | frontend/* | .specify/* | .claude/* | .codex/* | .pi/*) return 0 ;;
+              README.md | CHANGELOG.md | crates/astro-up-cli/CHANGELOG.md) return 0 ;;
+              crates/astro-up-core/CHANGELOG.md | crates/astro-up-gui/CHANGELOG.md | CLA.md | CLAUDE.md) return 0 ;;
+              CONTRIBUTING.md | LICENSE | .github/ISSUE_TEMPLATE/bug_report.yml) return 0 ;;
+              .github/ISSUE_TEMPLATE/feature_request.yml | .github/CODEOWNERS | .github/renovate.json5) return 0 ;;
+              .github/release-families.yml | .github/workflows/codeql.yml | .github/workflows/docs.yml) return 0 ;;
+              .github/workflows/frontend.yml | .github/workflows/lifecycle-test.yml) return 0 ;;
+              .github/workflows/nightly.yml | .github/workflows/rc-gate.yml | .github/workflows/release.yml) return 0 ;;
+              .gitignore | .pre-commit-config.yaml | .release-please-manifest.json | _typos.toml) return 0 ;;
+              opencode.json | release-please-config.json) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          frontend_non_input() {
+            case "$1" in
+              crates/* | Cargo.lock | rust-toolchain.toml | clippy.toml | .config/nextest.toml | docs/*) return 0 ;;
+              specs/* | research/* | .specify/* | .claude/* | .codex/* | .pi/* | README.md | CHANGELOG.md) return 0 ;;
+              CLA.md | CLAUDE.md | CONTRIBUTING.md | LICENSE | .github/ISSUE_TEMPLATE/bug_report.yml) return 0 ;;
+              .github/ISSUE_TEMPLATE/feature_request.yml | .github/CODEOWNERS | .github/renovate.json5) return 0 ;;
+              .github/release-families.yml | .github/workflows/codeql.yml | .github/workflows/docs.yml) return 0 ;;
+              .github/workflows/lifecycle-test.yml | .github/workflows/nightly.yml) return 0 ;;
+              .github/workflows/rc-gate.yml | .github/workflows/release.yml | .github/workflows/windows.yml) return 0 ;;
+              .gitignore | .pre-commit-config.yaml | .release-please-manifest.json | _typos.toml) return 0 ;;
+              opencode.json | release-please-config.json) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          # Linux builds the portable crates, Windows adds the Tauri crate. The root package astro-up
+          # holds no code and no tests. A package that nobody mapped to a platform runs on the
+          # full workspace (below), so a new crate never drops out of the selection.
           linux='["astro-up-core","astro-up-cli"]'
           windows='["astro-up-core","astro-up-cli","astro-up-gui"]'
-          integration='["astro-up-core","astro-up-cli"]'
-          full_linux='-p astro-up-core -p astro-up-cli'
+          # The packages with integration tests: those that hold a crates/<package>/tests/*.rs file.
+          integration=$(for f in crates/*/tests/*.rs; do [ -e "$f" ] || continue; d=${f#crates/}; echo "${d%%/*}"; done | sort -u | jq -R . | jq -sc .)
+          full_linux='--workspace --exclude astro-up --exclude astro-up-gui'
           full_windows='--workspace --exclude astro-up'
           scope() { # the -p arguments of the selected packages that this OS supports
             jq -r --argjson os "$2" '[.[] | select(. as $p | $os | index($p)) | "-p " + .] | join(" ")' <<<"$1"
           }
-          # A pull request narrows only when both selections ran, selected no "everything", and no path
-          # fell to the root package (a path nobody classified). Anything else runs every package.
+
+          # The files this pull request changes, renames listed as a delete and an add so both paths count.
+          diff_ok=false
+          changed=""
+          if [ "$EVENT" = pull_request ] && changed=$(git diff --name-only --no-renames "$PR_BASE...HEAD"); then
+            diff_ok=true
+          fi
+
+          # A pull request narrows only when both selections ran, selected no "everything", no path fell
+          # to the root package (a path nobody classified), and every selected package is mapped to a
+          # platform. Anything else runs every package.
           full=true
           if [ "$EVENT" = pull_request ] && [ -n "$RUST" ] && [ -n "$RUST_DEPENDENTS" ] \
-            && jq -e -n --argjson a "$RUST" --argjson d "$RUST_DEPENDENTS" \
-              '($a.all == false) and ($d.all == false) and (($a.changed | index("astro-up")) == null)' >/dev/null; then
+            && jq -e -n --argjson a "$RUST" --argjson d "$RUST_DEPENDENTS" --argjson os "$windows" \
+              '($a.all == false) and ($d.all == false) and (($a.changed | index("astro-up")) == null)
+               and ((($a.packages + $d.packages) - $os) | length == 0)' >/dev/null; then
             full=false
           fi
+          unit_on=true
           if [ "$full" = true ]; then
             linux_scope=$full_linux
             windows_scope=$full_windows
             integration_scope=$full_windows
+            integration_tests=""
           else
             pkgs=$(jq -c -n --argjson a "$RUST" --argjson d "$RUST_DEPENDENTS" '($a.packages + $d.packages) | unique')
             linux_scope=$(scope "$pkgs" "$linux")
             windows_scope=$(scope "$pkgs" "$windows")
             integration_scope=$(scope "$pkgs" "$integration")
+            integration_tests=""
+            # An edit confined to standalone test files of one package (crates/<package>/tests/<name>.rs)
+            # runs those test targets alone: no unit tests, and no other integration target. A test
+            # file that cfg-gates the whole crate to Windows has no Linux test to run. A file in a
+            # subdirectory (a shared module), a deleted file or any other changed path keeps the
+            # package selection above.
+            standalone=false
+            if [ "$diff_ok" = true ]; then
+              standalone=true
+              tpkg=""
+              win_tests=""
+              linux_tests=""
+              while IFS= read -r path; do
+                [ -n "$path" ] || continue
+                rust_non_input "$path" && continue
+                case "$path" in
+                  crates/*/tests/*.rs)
+                    rest=${path#crates/}
+                    pkg=${rest%%/*}
+                    file=${rest#*/tests/}
+                    case "$file" in */*) standalone=false ;; esac
+                    [ -f "$path" ] || standalone=false
+                    if [ -z "$tpkg" ]; then tpkg=$pkg; elif [ "$tpkg" != "$pkg" ]; then standalone=false; fi
+                    win_tests="$win_tests --test ${file%.rs}"
+                    if ! grep -qE '^#!\[cfg\((target_os = "windows"|windows)\)\]' "$path" 2>/dev/null; then
+                      linux_tests="$linux_tests --test ${file%.rs}"
+                    fi
+                    ;;
+                  *) standalone=false ;;
+                esac
+              done <<<"$changed"
+              [ -n "$tpkg" ] || standalone=false
+              # Only when the selection holds that one package.
+              jq -e -n --argjson p "$pkgs" --arg t "$tpkg" '$p == [$t]' >/dev/null 2>&1 || standalone=false
+            fi
+            if [ "$standalone" = true ]; then
+              unit_on=false
+              integration_scope="-p $tpkg"
+              integration_tests=${win_tests# }
+              if [ -n "$linux_scope" ] && [ -n "$linux_tests" ]; then
+                linux_scope="-p $tpkg${linux_tests}"
+              else
+                linux_scope=""
+              fi
+            fi
           fi
           # An empty selection turns the lane off, and ci-gate then accepts the skipped job.
-          lanes=$(jq -c --arg linux "$linux_scope" --arg windows "$windows_scope" --arg integration "$integration_scope" '
+          lanes=$(jq -c --arg linux "$linux_scope" --arg windows "$windows_scope" --arg integration "$integration_scope" --argjson unit "$unit_on" '
             (if $linux == "" then .rust = false else . end)
             | (if $windows == "" then .["windows-clippy"] = false | .["windows-unit"] = false else . end)
+            | (if $unit then . else .["windows-unit"] = false end)
             | (if $integration == "" then .["windows-integration"] = false else . end)' <<<"$LANES")
 
-          # vitest --changed follows imports only. A change to a file it cannot trace (the frontend
-          # config, lockfile or tsconfig, the workspace Cargo.toml that vite.config.ts reads, or the
-          # workflows that run the tests) runs every frontend test. On a pull request only; every other
-          # event already runs every test.
+          # vitest --changed follows imports only. Any changed path that is neither a frontend source
+          # file nor a known non-input (a new config file, the lockfile, the frontend config, the
+          # workspace Cargo.toml that vite.config.ts reads, the workflows that run the tests) runs every
+          # frontend test. On a pull request only; every other event already runs every test.
           frontend_full=true
-          if [ "$EVENT" = pull_request ] && changed=$(git diff --name-only --no-renames "$PR_BASE...HEAD"); then
+          if [ "$diff_ok" = true ]; then
             frontend_full=false
             while IFS= read -r path; do
+              [ -n "$path" ] || continue
               case "$path" in
                 frontend/src/*) ;;
-                frontend/* | Cargo.toml | .github/ci-lanes.yml | .github/workflows/ci.yml | .github/workflows/frontend.yml | .github/workflows/heavy.yml)
-                  frontend_full=true ;;
+                *) frontend_non_input "$path" || frontend_full=true ;;
               esac
             done <<<"$changed"
           fi
-          echo "full=$full linux=[$linux_scope] windows=[$windows_scope] integration=[$integration_scope] frontend-full=$frontend_full"
+          echo "full=$full linux=[$linux_scope] windows=[$windows_scope] integration=[$integration_scope] tests=[$integration_tests] unit=$unit_on frontend-full=$frontend_full"
           echo "lanes: $lanes"
           {
             echo "lanes=$lanes"
             echo "linux-scope=$linux_scope"
             echo "windows-scope=$windows_scope"
             echo "integration-scope=$integration_scope"
+            echo "integration-tests=$integration_tests"
             echo "frontend-full=$frontend_full"
           } >> "$GITHUB_OUTPUT"
 
@@ -316,6 +427,7 @@ jobs:
     with:
       suite: integration
       scope: ${{ needs.changes.outputs.integration-scope }}
+      tests: ${{ needs.changes.outputs.integration-tests }}
 
   # The heavy tier (docs/test-tiers.md): the full suite on the exact PR head. It runs on dispatch, the
   # ci:heavy label and a release PR, and nightly in nightly.yml. Any other run skips it, and ci-gate
