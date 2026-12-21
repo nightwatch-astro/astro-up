@@ -1,7 +1,7 @@
 # Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
 #
-# One Windows suite of the workspace: clippy, the unit tests or the integration tests. ci.yml calls it
-# per lane and heavy.yml calls all three in full, so the nightly run (default branch) saves the same
+# One Windows suite of the workspace: clippy, the unit tests, the integration tests or the MSRV check.
+# ci.yml calls the first three per lane and heavy.yml calls all four in full, so the nightly run (default branch) saves the same
 # Cargo cache that a pull request restores. setup-ci keys that cache by the job id (`windows`) and the
 # `cache-key` (the suite), and only trusted runs save it. Routing is best-effort: the hosted
 # windows-latest image is the only runner this repository uses for Windows.
@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       suite:
-        description: clippy, unit or integration.
+        description: clippy, unit, integration or msrv. msrv runs a locked, all-features cargo check of the whole workspace on the rust-version that Cargo.toml declares, and ignores scope and tests.
         type: string
         required: true
       scope:
@@ -80,5 +80,13 @@ jobs:
             clippy) cargo clippy "${scope[@]}" --all-targets -- -D warnings ;;
             unit) cargo nextest run "${scope[@]}" --lib --bins ;;
             integration) cargo nextest run "${scope[@]}" "${tests[@]}" ;;
-            *) echo "::error::suite must be clippy, unit or integration, not '$SUITE'"; exit 1 ;;
+            msrv)
+              # The release certification: the lockfile must build on the declared minimum Rust version.
+              msrv=$(sed -nE 's/^rust-version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n 1)
+              [ -n "$msrv" ] || { echo "::error::Cargo.toml declares no rust-version"; exit 1; }
+              echo "Checking on Rust $msrv"
+              rustup toolchain install "$msrv" --profile minimal --no-self-update
+              cargo "+$msrv" check --workspace --all-features --locked
+              ;;
+            *) echo "::error::suite must be clippy, unit, integration or msrv, not '$SUITE'"; exit 1 ;;
           esac

@@ -9,10 +9,12 @@
 #   pull request  lint, Rust tests on Linux and Windows (unit and integration) for the edited packages
 #                 and their dependents, Windows clippy, frontend tests for the affected files. A test
 #                 file edited alone runs its own test target. A path that no rule classifies, and a
-#                 package that no platform list maps, run everything.
+#                 package that no platform list maps, run everything. A lockfile, manifest or workflow
+#                 change, and every release PR, also run the dependency audit and review.
 #   merge queue   the full suite: every Rust package on Linux and Windows, the Windows integration
 #                 tests and the whole frontend
-#   heavy tier    heavy.yml: the full suite again, on the exact PR head (ci:heavy label, release PR, dispatch) and nightly in
+#   heavy tier    heavy.yml: the full suite again, and the build on the declared minimum Rust version,
+#                 on the exact PR head (ci:heavy label, release PR, dispatch) and nightly in
 #                 nightly.yml, which also warms the Windows cache
 name: CI
 
@@ -61,6 +63,9 @@ jobs:
         uses: sjors-agentic/ci-workflows/actions/plan@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
         with:
           bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}
+          # A release PR that changes only the changelog and the manifest still audits dependencies.
+          # The planner matches the release bot author and the release-please-- branch together.
+          release-pr-lanes: '["lint","supply-chain"]'
       # A failed selection must not narrow anything: the steps may fail, and select then runs every package.
       #
       # The workspace root is itself a package (astro-up, no code), so affected maps every path that no
@@ -429,6 +434,16 @@ jobs:
       scope: ${{ needs.changes.outputs.integration-scope }}
       tests: ${{ needs.changes.outputs.integration-tests }}
 
+  # The dependency audit and the dependency-diff review. The shared workflow decides what to audit from the
+  # changed files, and it checks out the merge commit of a pull request, not its head.
+  supply-chain:
+    name: Supply Chain
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes)['supply-chain'] }}
+    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+    permissions:
+      contents: read
+
   # The heavy tier (docs/test-tiers.md): the full suite on the exact PR head. It runs on dispatch, the
   # ci:heavy label and a release PR, and nightly in nightly.yml. Any other run skips it, and ci-gate
   # accepts the skip. rc-gate reads this job's gate ("heavy / heavy-gate") on a release PR.
@@ -441,7 +456,7 @@ jobs:
 
   ci-gate:
     if: ${{ always() }}
-    needs: [changes, pr-title, lint, rust, frontend, windows-clippy, windows-unit, windows-integration, heavy]
+    needs: [changes, pr-title, lint, rust, frontend, windows-clippy, windows-unit, windows-integration, supply-chain, heavy]
     uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     permissions: {}
     with:

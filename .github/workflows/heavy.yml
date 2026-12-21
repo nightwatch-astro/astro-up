@@ -2,7 +2,9 @@
 #
 # The heavy tier (T3): the full suite, every package and every test, on the exact head commit. It runs on
 # dispatch, the ci:heavy label, the nightly schedule and the release PR, so a break anywhere blocks a
-# release. heavy-gate needs every leg, so rc-gate's check of "heavy / heavy-gate" certifies the full suite.
+# release. heavy-gate needs every leg, so rc-gate's check of "heavy / heavy-gate" certifies the full suite
+# and the build on the declared minimum Rust version. The dependency audit and the dependency-diff review
+# run in ci.yml (supply-chain), which a release PR always selects.
 #
 # The nightly run (default branch) also saves the Cargo caches that pull requests restore: the Windows
 # legs here are the same workflow and the same cache keys that ci.yml uses. Routing is best-effort: every
@@ -72,10 +74,21 @@ jobs:
       suite: integration
       heavy-tier: true
 
+  # The release certification of the minimum Rust version: a locked, all-features cargo check of the whole
+  # workspace on the rust-version that Cargo.toml declares, at the head commit.
+  msrv:
+    name: MSRV Check
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: msrv
+      heavy-tier: true
+
   # A plain job, not a call to ci-gate.yml: rc-gate looks for the job named "heavy / heavy-gate".
   heavy-gate:
     if: ${{ always() }}
-    needs: [linux, frontend, windows-clippy, windows-unit, windows-integration]
+    needs: [linux, frontend, windows-clippy, windows-unit, windows-integration, msrv]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
