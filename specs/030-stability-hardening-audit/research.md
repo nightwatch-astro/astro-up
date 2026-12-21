@@ -62,7 +62,7 @@
 
 ## R5: Windows Reparse Point Detection in ZIP
 
-**Decision**: Check ZIP entry external attributes for `FILE_ATTRIBUTE_REPARSE_POINT` (0x400) on Windows.
+**Decision**: Check ZIP entry external attributes for `FILE_ATTRIBUTE_REPARSE_POINT` (0x400) on Windows. *Superseded 2026-12-21: never wired, see spec.md FR-003.*
 
 **Rationale**:
 - ZIP external attributes (when created on Windows) contain NTFS file attributes in the high 16 bits

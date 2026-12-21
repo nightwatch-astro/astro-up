@@ -22,7 +22,7 @@
 
 ### User Story 1 - Safe Backup Restore (Priority: P1)
 
-A user restores a configuration backup from an archive. The application validates every file path extracted from the archive, rejecting any path containing `..` components, absolute paths, symlinks, or Windows reparse points/junctions. Files are only written within the application's designated configuration directories, preventing malicious or malformed archives from writing to arbitrary locations on the filesystem. Existing files at restore targets are overwritten (full replacement).
+A user restores a configuration backup from an archive. The application validates every file path extracted from the archive, rejecting any path containing `..` components or absolute paths, and skipping symlink entries (Windows reparse points and junctions are not detected; see the FR-003 amendment). Files are only written within the application's designated configuration directories, preventing malicious or malformed archives from writing to arbitrary locations on the filesystem. Existing files at restore targets are overwritten (full replacement).
 
 **Why this priority**: Path traversal during backup restore is the single highest-severity finding (CRITICAL). A malicious or corrupted archive could overwrite arbitrary files on the user's system.
 
@@ -155,7 +155,7 @@ A developer building the project benefits from faster compile times and smaller 
 - What happens when a download server reports Content-Length larger than the max allowed? (Download is rejected before starting)
 - What happens when a download server omits Content-Length entirely? (Stream with running byte counter, abort at 2 GB limit)
 - What happens when a restore target file already exists? (Overwrite — restore is full replacement, not merge)
-- What happens when a ZIP entry contains a Windows reparse point or junction? (Rejected alongside symlinks)
+- What happens when a ZIP entry contains a Windows reparse point or junction? (Not detected: see the FR-003 amendment)
 - What happens when a critical task exhausts its restart budget (3 panics in 10 min)? (User is alerted via UI notification, app continues in degraded mode without the failed task)
 
 ## Requirements *(mandatory)*

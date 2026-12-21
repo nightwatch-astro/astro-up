@@ -219,7 +219,12 @@ mod tests {
     fn allowlist_rejects_sibling_with_shared_prefix() {
         let allowed = vec![PathBuf::from("/app/backup"), PathBuf::from("/app/config")];
         let result = validate_within_allowlist(Path::new("/app/backup-evil/archive.zip"), &allowed);
-        assert!(result.is_err());
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("outside allowed directories")
+        );
     }
 
     #[test]
