@@ -397,7 +397,7 @@ fn resolve_restore_target(
 
     // Validate the relative path portion for traversal attacks.
     // Symlinks are already rejected by the caller before we get here.
-    crate::validation::validate_zip_entry(relative, 0, original_path).map(Some)
+    crate::validation::validate_zip_entry(relative, original_path).map(Some)
 }
 
 /// Checks if an I/O error indicates a locked/sharing violation file.
