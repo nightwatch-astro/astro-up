@@ -145,9 +145,9 @@ Downloaded installers are kept after installation for potential offline re-insta
 - **SC-002**: Hash verification adds less than 1 second overhead for files under 500MB
 - **SC-003**: Resume saves download time proportional to the already-downloaded portion
 - **SC-004**: Progress events are emitted at least once per second during active downloads
-- **SC-005**: Bandwidth throttling paces the download after each chunk: it sleeps for the lead over the limit (cumulative bytes over elapsed time) when that lead exceeds about 1 ms. A gap of about 1 ms or less is not slept. The check uses floating-point seconds, so the cutoff is approximate. `throttle_delay` in `download/stream.rs` computes the sleep and is unit-tested. `tests/download_throttle_wiring.rs` checks that a configured limit reaches the download loop, with a nominal 0.1 s of pacing and an 80 ms asserted minimum.
+- **SC-005**: Bandwidth throttling paces the download after each chunk: it sleeps for the lead over the limit (cumulative bytes over elapsed time) when that lead exceeds about 1 ms. A gap of about 1 ms or less is not slept. The check uses floating-point seconds, so the cutoff is approximate. `throttle_delay` in `download/stream.rs` computes the sleep and is unit-tested. A mock-time test in `download/stream.rs` serves three chunks and checks that the loop passes cumulative bytes to `throttle_delay`: 3 KiB at 1 KiB/s paces to about 3 s of paused tokio time, in a few milliseconds of real time.
 
-  > **Amendment 2026-12-21 (owner decision 10:40Z):** SC-005 said "within 10% of the configured limit (measured as 5-second rolling average)". The check was a 5 s download of 500 KB. `download_throttle.rs` was deleted, and the pacing rule is now unit-tested through `throttle_delay`. A 0.1 s test in `download_throttle_wiring.rs` covers the wiring.
+  > **Amendment 2026-12-21 (owner decision 10:40Z):** SC-005 said "within 10% of the configured limit (measured as 5-second rolling average)". The check was a 5 s download of 500 KB. `download_throttle.rs` was deleted, and the pacing rule is now unit-tested through `throttle_delay`. A mock-time multi-chunk test in `stream.rs` covers the call-site wiring.
 
 ## Default Values
 

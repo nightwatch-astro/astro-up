@@ -63,7 +63,7 @@ No further spec changes needed.
 | SC-002 | NOT TESTED | <1s hash for 500MB — benchmark, not functional test |
 | SC-003 | IMPLEMENTED | `download_resume.rs` — verifies only remaining bytes fetched |
 | SC-004 | IMPLEMENTED | `stream.rs:247` — 100ms/64KB emission interval |
-| SC-005 | IMPLEMENTED | `stream.rs` `throttle_delay` unit tests plus a 0.1 s wiring test in `download_throttle_wiring.rs` (amended 2026-12-21; the 5 s `download_throttle.rs` was deleted) |
+| SC-005 | IMPLEMENTED | `stream.rs` `throttle_delay` unit tests plus a mock-time test in `stream.rs` that serves three chunks and checks the loop paces on cumulative bytes (amended 2026-12-21; the 5 s `download_throttle.rs` was deleted) |
 
 **Spec Adherence**: (22 + 2 modified) / 24 = **95%**
 

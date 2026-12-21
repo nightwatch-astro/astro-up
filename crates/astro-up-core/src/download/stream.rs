@@ -3,10 +3,11 @@
 
 use std::collections::VecDeque;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::CoreError;
@@ -368,6 +369,8 @@ pub(crate) fn throttle_delay(bytes: u64, elapsed: Duration, limit_bytes_per_sec:
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     #[test]
@@ -423,6 +426,72 @@ mod tests {
         assert!(
             delay > Duration::from_micros(1900) && delay <= Duration::from_millis(2),
             "{delay:?}"
+        );
+    }
+
+    /// Serve `chunks` as separate HTTP/1.1 chunked frames. No timers: a paused tokio clock
+    /// would otherwise jump on them.
+    async fn serve_chunks(chunks: Vec<Vec<u8>>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/file.bin", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            sock.set_nodelay(true).unwrap();
+            let mut request = [0u8; 1024];
+            let _ = sock.read(&mut request).await.unwrap();
+            sock.write_all(
+                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            for chunk in chunks {
+                sock.write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                    .await
+                    .unwrap();
+                sock.write_all(&chunk).await.unwrap();
+                sock.write_all(b"\r\n").await.unwrap();
+                sock.flush().await.unwrap();
+                tokio::task::yield_now().await;
+            }
+            sock.write_all(b"0\r\n\r\n").await.unwrap();
+        });
+        url
+    }
+
+    /// The loop passes cumulative bytes, not the last chunk's bytes, to `throttle_delay`.
+    /// Mock time: each sleep advances the paused clock by exactly the computed delay, so
+    /// the total is the whole body over the limit. Passing per-chunk bytes would give one
+    /// chunk over the limit instead.
+    #[tokio::test(start_paused = true)]
+    async fn the_loop_paces_on_cumulative_bytes_across_chunks() {
+        let url = serve_chunks(vec![vec![1u8; 1024]; 3]).await;
+        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = tokio::sync::broadcast::channel(8);
+        let mut hasher = Sha256::new();
+
+        let start = Instant::now();
+        let result = stream_response(
+            response,
+            &dir.path().join("file.part"),
+            false,
+            &mut hasher,
+            0,
+            &tx,
+            "id",
+            1024, // 3 KiB at 1 KiB/s is 3 s
+            CancellationToken::new(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.bytes_downloaded, 3 * 1024);
+        let paced = start.elapsed();
+        assert!(
+            paced >= Duration::from_millis(2990) && paced <= Duration::from_millis(3100),
+            "3 KiB at 1 KiB/s must pace to about 3 s of mock time, got {paced:?}"
         );
     }
 }
