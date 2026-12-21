@@ -8,7 +8,7 @@
 //! `compare_versions` (semver and date formats) must be reflexive, antisymmetric
 //! (`cmp(a, b) == cmp(b, a).reverse()`) and transitive, and `Version`'s `Ord` must agree with
 //! its `Eq`. Strings come from a structured generator (prefix, 1 to 4 numeric parts,
-//! suffix, separators, padding) so most inputs parse, plus one raw string per case that
+//! suffix, separators, padding) so most inputs parse, plus each input has a 1-in-9 chance of being raw text, which
 //! usually does not, to cover the raw-string fallback.
 //!
 //! (bolero would fit, but its derive crate pins `indexmap =2.11.2`, which conflicts with
@@ -29,11 +29,28 @@ fn version_text() -> impl Strategy<Value = String> {
     ]
 }
 
-/// Full dates with both separators, padded or not, with and without trailing text.
-/// Unparseable text is left out on purpose: `compare_versions` compares it by string against
-/// a parsed date, which is not transitive (see the known-defect test below).
+/// Calendar dates (the day stops at 28) with one separator used twice, padded or not, with
+/// and without trailing text. Mixed separators and impossible dates such as `2026.2.30` do
+/// not parse, and `compare_versions` compares unparseable text by string against a parsed
+/// date, which is not transitive (see the known-defect test below).
 fn date_text() -> impl Strategy<Value = String> {
-    "20[0-5][0-9][.-](0?[1-9]|1[0-2])[.-](0?[1-9]|[12][0-9]|3[01])(-beta|\\.1|x)?"
+    (
+        2000u32..2060,
+        1u32..=12,
+        1u32..=28,
+        prop::bool::ANY,
+        prop::bool::ANY,
+        0usize..4,
+    )
+        .prop_map(|(year, month, day, dash, padded, suffix)| {
+            let sep = if dash { '-' } else { '.' };
+            let suffix = ["", "-beta", ".1", "x"][suffix];
+            if padded {
+                format!("{year}{sep}{month:02}{sep}{day:02}{suffix}")
+            } else {
+                format!("{year}{sep}{month}{sep}{day}{suffix}")
+            }
+        })
 }
 
 /// The order laws for a comparison function over three values: reflexive, antisymmetric
@@ -113,4 +130,17 @@ fn compare_date_unparseable_text_makes_a_cycle_known_defect() {
         (cmp(a, b), cmp(b, c), cmp(c, a)),
         (Ordering::Less, Ordering::Less, Ordering::Less)
     );
+}
+
+/// Every generated date parses, so the Date property never reaches the string fallback.
+#[test]
+fn generated_dates_all_parse() {
+    use astro_up_core::engine::version_cmp::parse_date;
+    let mut runner = proptest::test_runner::TestRunner::default();
+    runner
+        .run(&date_text(), |text| {
+            prop_assert!(parse_date(&text).is_some(), "{text}");
+            Ok(())
+        })
+        .unwrap();
 }
