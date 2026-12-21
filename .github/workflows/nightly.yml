@@ -35,6 +35,23 @@ jobs:
     permissions:
       contents: read
 
+  # No commit since the last green nightly turns the heavy tier off, and then nothing would save the Windows
+  # caches that pull requests restore. GitHub evicts a cache that no run reads for 7 days (docs/caching.md),
+  # so a quiet week would cold-start the next pull request. Run the three suites of ci.yml anyway.
+  warm-windows:
+    name: warm-windows (${{ matrix.suite }})
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.heavy != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [clippy, unit, integration]
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: ${{ matrix.suite }}
+
   # The audits run every night, whatever `since` says: a new advisory appears without a commit.
   supply-chain:
     uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
