@@ -25,9 +25,13 @@ fn scan_json_is_valid() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(&stdout)
-        .unwrap_or_else(|e| panic!("invalid JSON from scan --json: {e}\nOutput: {stdout}"));
+    // Parse the raw bytes: lossy UTF-8 decoding would hide an invalid byte.
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "invalid JSON from scan --json: {e}\nOutput: {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    });
 
     assert!(parsed.get("results").is_some(), "missing 'results' key");
     assert!(parsed.get("errors").is_some(), "missing 'errors' key");

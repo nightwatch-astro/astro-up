@@ -142,50 +142,25 @@ fn json_self_update_dry_run_has_flag() {
 }
 
 // =========================================================================
-// Scan (T008-T009) — requires catalog
+// Scan and show without state (T008-T009, T019)
 // =========================================================================
 
+/// These commands may fail without a catalog, but must never fail silently:
+/// a nonzero exit has to come with a diagnostic on stderr.
 #[test]
-fn scan_produces_output() {
-    // May fail if catalog not available, but should not crash
-    let output = cmd().arg("scan").output().unwrap();
-    // Either succeeds with table or fails gracefully
-    assert!(output.status.success() || !output.stderr.is_empty());
-}
-
-#[test]
-fn json_scan_valid() {
-    let output = cmd().args(["--json", "scan"]).output().unwrap();
-    if output.status.success() {
-        let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("valid JSON");
-        assert!(parsed.get("results").is_some());
+fn stateless_commands_never_fail_silently() {
+    for args in [
+        vec!["scan"],
+        vec!["show", "installed"],
+        vec!["show", "outdated"],
+    ] {
+        let output = cmd().args(&args).output().unwrap();
+        assert!(
+            output.status.success() || !output.stderr.is_empty(),
+            "{args:?} exited {:?} with empty stderr",
+            output.status.code()
+        );
     }
-}
-
-// =========================================================================
-// Show subcommands (T019)
-// =========================================================================
-
-#[test]
-fn show_installed_runs() {
-    let output = cmd().args(["show", "installed"]).output().unwrap();
-    // May need catalog; should not crash
-    assert!(output.status.success() || !output.stderr.is_empty());
-}
-
-#[test]
-fn show_outdated_runs() {
-    let output = cmd().args(["show", "outdated"]).output().unwrap();
-    assert!(output.status.success() || !output.stderr.is_empty());
-}
-
-#[test]
-fn show_backups_without_package() {
-    cmd()
-        .args(["show", "backups"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Specify a package"));
 }
 
 // =========================================================================
@@ -209,6 +184,19 @@ fn install_nonexistent_shows_suggestions() {
             || combined.contains("Did you mean")
             || !output.status.success()
     );
+}
+
+// =========================================================================
+// Show subcommands (T019)
+// =========================================================================
+
+#[test]
+fn show_backups_without_package() {
+    cmd()
+        .args(["show", "backups"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Specify a package"));
 }
 
 // =========================================================================
