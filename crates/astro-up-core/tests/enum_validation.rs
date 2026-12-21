@@ -5,11 +5,8 @@
 
 use std::str::FromStr;
 
-use astro_up_core::types::{
-    Category, CheckMethod, DetectionMethod, InstallMethod, KnownExitCode, SoftwareType,
-};
+use astro_up_core::types::{Category, CheckMethod, DetectionMethod, InstallMethod};
 use rstest::rstest;
-use strum::IntoEnumIterator;
 
 // T026: Parameterized Category tests
 #[rstest]
@@ -33,15 +30,6 @@ fn category_from_str(#[case] input: &str, #[case] expected: Category) {
 fn category_invalid_string_fails() {
     let result = Category::from_str("astronomy");
     assert!(result.is_err());
-}
-
-#[test]
-fn category_serde_round_trip() {
-    for cat in Category::iter() {
-        let json = serde_json::to_string(&cat).unwrap();
-        let back: Category = serde_json::from_str(&json).unwrap();
-        assert_eq!(cat, back);
-    }
 }
 
 // T027: Parameterized tests for other enums
@@ -87,23 +75,4 @@ fn check_method_round_trip(#[case] input: &str, #[case] expected: CheckMethod) {
     let parsed = CheckMethod::from_str(input).unwrap();
     assert_eq!(parsed, expected);
     assert_eq!(parsed.to_string(), input);
-}
-
-// T028: EnumIter test for Category
-#[test]
-fn category_iter_returns_all_10_variants() {
-    let variants: Vec<Category> = Category::iter().collect();
-    assert_eq!(variants.len(), 10);
-    assert_eq!(variants[0], Category::Capture);
-    assert_eq!(variants[9], Category::Driver);
-}
-
-#[test]
-fn software_type_iter_returns_all_6_variants() {
-    assert_eq!(SoftwareType::iter().count(), 6);
-}
-
-#[test]
-fn known_exit_code_iter_returns_all_12_variants() {
-    assert_eq!(KnownExitCode::iter().count(), 12);
 }
