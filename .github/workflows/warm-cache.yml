@@ -4,17 +4,62 @@
 # the merge queue cannot read what an earlier queue run saved, so only a run on main helps them
 # (docs/caching.md in sjors-agentic/ci-workflows). setup-ci saves on a push to the default branch
 # and on a schedule, never on a pull request or a merge group. This workflow runs the legs of
-# ci.yml that restore a cache, with the same shared workflows, job ids and cache keys, on every
-# push to main, so the first run after a merge or a lockfile change finds a warm cache. nightly.yml
-# keeps the Windows caches alive in a week without a push.
+# ci.yml that restore a cache, with the same shared workflows, job ids and cache keys, on a push
+# to main that can change a cache, so the first run after a lockfile change finds a warm cache.
+# nightly.yml keeps the Windows caches alive in a week without a push.
+#
+# Skip rules, so a warm cache costs one small job:
+# - paths-ignore: a push that changes only known non-inputs (the list of ci.yml's `ignore`) starts nothing.
+# - probe: a marker cache, keyed by the files that decide the Rust cache keys and by the ISO week (rustc
+#   moves under `stable`), says that a run already warmed this state. A hit skips every leg. The legs
+#   cannot be probed by their own key: Swatinem/rust-cache builds it from the job id, rustc and the
+#   environment inside each leg.
+# - mark: after every leg succeeds, it saves the marker. A failed leg leaves none, so the next push retries.
 #
 # It runs the full legs, not the affected part, so every package's build lands in the cache. The
-# frontend has no Rust cache and is not called.
+# frontend has no Rust cache and is not called. The Windows legs build their test binaries and run
+# no tests (`warm-only`). The Linux legs are the shared lint and test workflows, which have no such
+# input, so they run their checks.
 name: warm-cache
 
 on:
   push:
     branches: [main]
+    # The known non-inputs of ci.yml's `ignore` list. A push that touches any other path warms.
+    paths-ignore:
+      - docs/**
+      - specs/**
+      - research/**
+      - frontend/**
+      - .specify/**
+      - .claude/**
+      - .codex/**
+      - .pi/**
+      - README.md
+      - CHANGELOG.md
+      - crates/*/CHANGELOG.md
+      - CLA.md
+      - CLAUDE.md
+      - CONTRIBUTING.md
+      - LICENSE
+      - .github/ISSUE_TEMPLATE/bug_report.yml
+      - .github/ISSUE_TEMPLATE/feature_request.yml
+      - .github/CODEOWNERS
+      - .github/renovate.json5
+      - .github/release-families.yml
+      - .github/workflows/codeql.yml
+      - .github/workflows/docs.yml
+      - .github/workflows/frontend.yml
+      - .github/workflows/lifecycle-test.yml
+      - .github/workflows/nightly.yml
+      - .github/workflows/rc-gate.yml
+      - .github/workflows/release.yml
+      - .gitignore
+      - .pre-commit-config.yaml
+      - .release-please-manifest.json
+      - _typos.toml
+      - opencode.json
+      - release-please-config.json
 
 permissions: {}
 
@@ -24,8 +69,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  probe:
+    name: Probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      cold: ${{ steps.marker.outputs.cache-hit != 'true' }}
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The hash covers what the cache keys read (lockfile, manifests, toolchain, task and test
+      # configuration) and the workflows that set the keys (cache-key, setup, job ids).
+      - id: key
+        env:
+          INPUTS_HASH: ${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml', 'clippy.toml', '.config/nextest.toml', 'Taskfile.yml', '.github/workflows/ci.yml', '.github/workflows/windows.yml', '.github/workflows/warm-cache.yml') }}
+        run: echo "key=warm-marker-v1-$(date -u +%G-W%V)-$INPUTS_HASH" >> "$GITHUB_OUTPUT"
+      - id: marker
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .warm-marker
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
   lint:
     name: Rust Lint
+    needs: probe
+    if: ${{ needs.probe.outputs.cold == 'true' }}
     uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions:
       contents: read
@@ -37,6 +110,8 @@ jobs:
 
   rust:
     name: Rust Tests
+    needs: probe
+    if: ${{ needs.probe.outputs.cold == 'true' }}
     uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions:
       contents: read
@@ -47,24 +122,48 @@ jobs:
 
   windows-clippy:
     name: Windows Clippy
+    needs: probe
+    if: ${{ needs.probe.outputs.cold == 'true' }}
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
     with:
       suite: clippy
+      warm-only: true
 
   windows-unit:
     name: Windows Unit Tests
+    needs: probe
+    if: ${{ needs.probe.outputs.cold == 'true' }}
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
     with:
       suite: unit
+      warm-only: true
 
   windows-integration:
     name: Windows Integration Tests
+    needs: probe
+    if: ${{ needs.probe.outputs.cold == 'true' }}
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
     with:
       suite: integration
+      warm-only: true
+
+  # Skipped unless the probe missed and every leg succeeded.
+  mark:
+    name: Mark warm
+    needs: [probe, lint, rust, windows-clippy, windows-unit, windows-integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - run: mkdir .warm-marker && date -u > .warm-marker/warmed
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .warm-marker
+          key: ${{ needs.probe.outputs.key }}
