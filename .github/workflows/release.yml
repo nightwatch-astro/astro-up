@@ -47,7 +47,7 @@ jobs:
   release-please:
     name: Release Please
     needs: tag-guard
-    uses: sjors-agentic/ci-workflows/.github/workflows/release-please.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/release-please.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions:
       contents: write
       pull-requests: write

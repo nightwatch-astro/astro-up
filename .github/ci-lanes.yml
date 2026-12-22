@@ -1,0 +1,113 @@
+# The lanes of ci.yml: one per gated job, and the job ids equal the lane names.
+# plan decides which lanes run on this event and tier (docs/plan.md in sjors-agentic/ci-workflows).
+# ci.yml narrows rust, windows-clippy, windows-unit and windows-integration further to the affected
+# packages and test targets on a pull request.
+#
+# Every lane that runs tests takes every path except the known non-inputs listed as "!" globs below,
+# each by exact name or a narrow glob. A path nobody classified (a new build input, a new config file,
+# a new directory, a rename) therefore runs the lane and never loses coverage. Keep the "!" lists in
+# step with the `ignore` of the affected steps and the case patterns of the select step in ci.yml.
+lanes:
+  pr-title:
+    events: [pull_request]
+  lint:
+    tier: pr
+    events: [pull_request]
+    paths: &rust-paths
+      - "**"
+      - "!frontend/**"
+      - "!docs/**"
+      - "!specs/**"
+      - "!research/**"
+      - "!.specify/**"
+      - "!.claude/**"
+      - "!.codex/**"
+      - "!.pi/**"
+      - "!README.md"
+      - "!CHANGELOG.md"
+      - "!crates/astro-up-cli/CHANGELOG.md"
+      - "!crates/astro-up-core/CHANGELOG.md"
+      - "!crates/astro-up-gui/CHANGELOG.md"
+      - "!CLA.md"
+      - "!CLAUDE.md"
+      - "!CONTRIBUTING.md"
+      - "!LICENSE"
+      - "!.github/ISSUE_TEMPLATE/bug_report.yml"
+      - "!.github/ISSUE_TEMPLATE/feature_request.yml"
+      - "!.github/CODEOWNERS"
+      - "!.github/renovate.json5"
+      - "!.github/release-families.yml"
+      - "!.github/workflows/codeql.yml"
+      - "!.github/workflows/docs.yml"
+      - "!.github/workflows/frontend.yml"
+      - "!.github/workflows/lifecycle-test.yml"
+      - "!.github/workflows/nightly.yml"
+      - "!.github/workflows/rc-gate.yml"
+      - "!.github/workflows/release.yml"
+      - "!.gitignore"
+      - "!.pre-commit-config.yaml"
+      - "!.release-please-manifest.json"
+      - "!_typos.toml"
+      - "!opencode.json"
+      - "!release-please-config.json"
+  rust:
+    paths: *rust-paths
+  # The frontend takes every path too, minus what no frontend build or test reads. vite.config.ts reads
+  # the app version from the workspace Cargo.toml, so that file stays an input.
+  frontend:
+    paths:
+      - "**"
+      - "!crates/**"
+      - "!Cargo.lock"
+      - "!rust-toolchain.toml"
+      - "!clippy.toml"
+      - "!.config/nextest.toml"
+      - "!docs/**"
+      - "!specs/**"
+      - "!research/**"
+      - "!.specify/**"
+      - "!.claude/**"
+      - "!.codex/**"
+      - "!.pi/**"
+      - "!README.md"
+      - "!CHANGELOG.md"
+      - "!CLA.md"
+      - "!CLAUDE.md"
+      - "!CONTRIBUTING.md"
+      - "!LICENSE"
+      - "!.github/ISSUE_TEMPLATE/bug_report.yml"
+      - "!.github/ISSUE_TEMPLATE/feature_request.yml"
+      - "!.github/CODEOWNERS"
+      - "!.github/renovate.json5"
+      - "!.github/release-families.yml"
+      - "!.github/workflows/codeql.yml"
+      - "!.github/workflows/docs.yml"
+      - "!.github/workflows/lifecycle-test.yml"
+      - "!.github/workflows/nightly.yml"
+      - "!.github/workflows/rc-gate.yml"
+      - "!.github/workflows/release.yml"
+      - "!.github/workflows/windows.yml"
+      - "!.gitignore"
+      - "!.pre-commit-config.yaml"
+      - "!.release-please-manifest.json"
+      - "!_typos.toml"
+      - "!opencode.json"
+      - "!release-please-config.json"
+  windows-clippy:
+    tier: pr
+    events: [pull_request]
+    paths: *rust-paths
+  windows-unit:
+    paths: *rust-paths
+  # A pull request runs the integration tests of the affected packages, the merge queue all of them.
+  windows-integration:
+    paths: *rust-paths
+  # The heavy tier: every suite in full, on the exact PR head (heavy.yml).
+  heavy:
+    tier: heavy
+# The merge queue runs the full suite whatever the diff touches (a pull request runs the affected part).
+force:
+  merge_group: all
+  push: all
+  schedule: all
+  workflow_dispatch: all

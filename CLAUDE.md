@@ -31,13 +31,13 @@ research/           # Architecture decisions and migration plan
 ## Development
 
 ```sh
-just setup    # Install frontend deps, verify toolchain
-just dev      # Start Tauri dev server (Vite + hot-reload)
-just build    # Production Tauri build
-just test     # Rust + Vue tests
-just check    # All quality checks (matches CI)
-just fmt      # Auto-format Rust
-just lint     # Clippy + ESLint
+task setup    # Install frontend deps, verify toolchain
+task dev      # Start Tauri dev server (Vite + hot-reload)
+task build    # Production Tauri build
+task test     # Rust + Vue tests
+task check    # All quality checks (matches CI)
+task fmt      # Auto-format Rust
+task lint     # Clippy + ESLint
 ```
 
 ## Coding Standards
