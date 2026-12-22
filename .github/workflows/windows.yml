@@ -25,6 +25,10 @@ on:
         description: 'Cargo test targets for the integration suite, for example "--test cli_json". Empty runs every integration test target of the selected packages.'
         type: string
         default: ""
+      warm-only:
+        description: Fill the Cargo cache and run nothing. The unit and integration suites build their test binaries (`--no-run`) and skip the catalog fixture; clippy is unchanged. warm-cache.yml sets it.
+        type: boolean
+        default: false
       heavy-tier:
         description: Run as part of the heavy tier. On a pull request it tests the head commit, which rc-gate certifies, not the merge commit.
         type: boolean
@@ -48,6 +52,7 @@ jobs:
       SUITE: ${{ inputs.suite }}
       SCOPE: ${{ inputs.scope }}
       TESTS: ${{ inputs.tests }}
+      WARM_ONLY: ${{ inputs.warm-only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,7 +72,7 @@ jobs:
           mkdir -p crates/astro-up-gui/binaries
           touch crates/astro-up-gui/binaries/astro-up-cli-x86_64-pc-windows-msvc.exe
       - name: Build test fixture catalog
-        if: ${{ inputs.suite == 'integration' }}
+        if: ${{ inputs.suite == 'integration' && !inputs.warm-only }}
         run: |
           choco install sqlite -y --no-progress
           sqlite3 crates/astro-up-cli/tests/fixtures/test-catalog.db < crates/astro-up-cli/tests/fixtures/build_catalog.sql
@@ -81,11 +86,14 @@ jobs:
           # Explicit targets (a pull request that edits test files alone) may hold no runnable test, for
           # example an #[ignore]d helper; nextest fails an empty run unless told otherwise. A run without
           # targets is the full integration suite and stays strict.
+          # A warm run builds the test binaries that the real run builds, and executes none.
+          run_flags=()
+          if [ "$WARM_ONLY" = true ]; then run_flags=(--no-run); fi
           if [ "${#tests[@]}" -gt 0 ]; then tests+=(--no-tests=pass); else tests=(--test '*'); fi
           case "$SUITE" in
             clippy) cargo clippy "${scope[@]}" --all-targets -- -D warnings ;;
-            unit) cargo nextest run "${scope[@]}" --lib --bins ;;
-            integration) cargo nextest run "${scope[@]}" "${tests[@]}" ;;
+            unit) cargo nextest run "${scope[@]}" --lib --bins "${run_flags[@]}" ;;
+            integration) cargo nextest run "${scope[@]}" "${tests[@]}" "${run_flags[@]}" ;;
             msrv)
               # The release certification: the lockfile must build on the declared minimum Rust version.
               msrv=$(sed -nE 's/^rust-version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' Cargo.toml | head -n 1)
