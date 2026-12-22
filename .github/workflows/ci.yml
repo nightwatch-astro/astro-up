@@ -59,7 +59,7 @@ jobs:
           # A pull request keeps the merge commit checked out, and the affected diff needs its history.
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - id: plan
-        uses: sjors-agentic/ci-workflows/actions/plan@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        uses: sjors-agentic/ci-workflows/actions/plan@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
         with:
           bot-login: ${{ vars.RELEASE_APP_BOT_LOGIN }}
       # A failed selection must not narrow anything: the steps may fail, and select then runs every package.
@@ -76,7 +76,7 @@ jobs:
       - id: affected
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
-        uses: sjors-agentic/ci-workflows/actions/affected@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        uses: sjors-agentic/ci-workflows/actions/affected@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
         with:
           languages: '["rust"]'
           mode: pr
@@ -133,7 +133,7 @@ jobs:
       - id: affected-dependents
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
-        uses: sjors-agentic/ci-workflows/actions/affected@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        uses: sjors-agentic/ci-workflows/actions/affected@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
         with:
           languages: '["rust"]'
           mode: merge_group
@@ -359,7 +359,7 @@ jobs:
   pr-title:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes)['pr-title'] }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/pr-title.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/pr-title.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions: {}
 
   # Fast path on Linux: fmt and clippy for the crates that build without the Windows-only GUI.
@@ -368,7 +368,7 @@ jobs:
     name: Rust Lint
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes).lint }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions:
       contents: read
     with:
@@ -383,7 +383,7 @@ jobs:
     name: Rust Tests
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes).rust }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions:
       contents: read
     with:
@@ -450,7 +450,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, pr-title, lint, rust, frontend, windows-clippy, windows-unit, windows-integration, heavy]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
