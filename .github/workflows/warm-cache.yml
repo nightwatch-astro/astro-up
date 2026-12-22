@@ -14,6 +14,7 @@
 #   moves under `stable`), says that a run already warmed this state. A hit skips every leg. The legs
 #   cannot be probed by their own key: Swatinem/rust-cache builds it from the job id, rustc and the
 #   environment inside each leg.
+# - A failed probe does not skip the legs: they warm unless the probe succeeded and hit, or the run was cancelled.
 # - mark: after every leg succeeds, it saves the marker. A failed leg leaves none, so the next push retries.
 #
 # It runs the full legs, not the affected part, so every package's build lands in the cache. The
@@ -98,7 +99,7 @@ jobs:
   lint:
     name: Rust Lint
     needs: probe
-    if: ${{ needs.probe.outputs.cold == 'true' }}
+    if: ${{ !cancelled() && (needs.probe.result != 'success' || needs.probe.outputs.cold != 'false') }}
     uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions:
       contents: read
@@ -111,7 +112,7 @@ jobs:
   rust:
     name: Rust Tests
     needs: probe
-    if: ${{ needs.probe.outputs.cold == 'true' }}
+    if: ${{ !cancelled() && (needs.probe.result != 'success' || needs.probe.outputs.cold != 'false') }}
     uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
     permissions:
       contents: read
@@ -123,7 +124,7 @@ jobs:
   windows-clippy:
     name: Windows Clippy
     needs: probe
-    if: ${{ needs.probe.outputs.cold == 'true' }}
+    if: ${{ !cancelled() && (needs.probe.result != 'success' || needs.probe.outputs.cold != 'false') }}
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
@@ -134,7 +135,7 @@ jobs:
   windows-unit:
     name: Windows Unit Tests
     needs: probe
-    if: ${{ needs.probe.outputs.cold == 'true' }}
+    if: ${{ !cancelled() && (needs.probe.result != 'success' || needs.probe.outputs.cold != 'false') }}
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
@@ -145,7 +146,7 @@ jobs:
   windows-integration:
     name: Windows Integration Tests
     needs: probe
-    if: ${{ needs.probe.outputs.cold == 'true' }}
+    if: ${{ !cancelled() && (needs.probe.result != 'success' || needs.probe.outputs.cold != 'false') }}
     uses: ./.github/workflows/windows.yml
     permissions:
       contents: read
