@@ -56,3 +56,4 @@ minisign.key
 # Temp signing artifacts
 blabla
 blabla.minisig
+.task/
