@@ -145,7 +145,8 @@ fn compare_date_orders_unparseable_text_transitively() {
     check_total_order(a, b, c, cmp);
 }
 
-/// Every generated date parses, so the Date property never reaches the string fallback.
+/// Every string the `date_text()` generator produces parses as a date. This checks the generator
+/// only: `compare_date_is_a_total_order` also draws unparseable strings on purpose.
 #[test]
 fn generated_dates_all_parse() {
     use astro_up_core::engine::version_cmp::parse_date;
