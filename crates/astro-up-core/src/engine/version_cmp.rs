@@ -211,7 +211,8 @@ pub fn parse_date(raw: &str) -> Option<NaiveDate> {
 /// - **Semver**: uses lenient parsing via [`try_parse_lenient`]. Falls back to
 ///   lexicographic comparison if either string cannot be parsed.
 /// - **Date**: parses dates via [`parse_date`] and compares chronologically.
-///   Falls back to lexicographic comparison if either date cannot be parsed.
+///   An unparseable string sorts below any parsed date; two unparseable strings
+///   compare lexicographically (the same rule as **Semver**, so the order is total).
 /// - **Custom**: compiles regex (cached), extracts capture groups as numeric
 ///   components, and compares them component-by-component. Falls back to
 ///   lexicographic comparison if the regex is invalid or doesn't match.
@@ -235,13 +236,18 @@ fn compare_semver(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// Date comparison using [`parse_date`]. Falls back to lexicographic comparison
-/// when either date cannot be parsed.
+/// Date comparison using [`parse_date`]. A parsed date is greater than any
+/// unparseable string; two unparseable strings compare lexicographically.
+///
+/// Comparing text against a parsed date would not be transitive: `2026.3.5` <
+/// `2026.10.1` by date, but `2026.10.1` < `2026.2` < `2026.3.5` by text.
 fn compare_date(a: &str, b: &str) -> Ordering {
     tracing::trace!(a, b, format = "date", "comparing versions");
     match (parse_date(a), parse_date(b)) {
         (Some(da), Some(db)) => da.cmp(&db),
-        _ => a.cmp(b),
+        (Some(_), None) => Ordering::Greater,
+        (None, Some(_)) => Ordering::Less,
+        (None, None) => a.cmp(b),
     }
 }
 
@@ -611,11 +617,24 @@ mod tests {
             compare_versions("abc", "def", &VersionFormat::Date),
             Ordering::Less
         );
-        // One parsable, one not: falls back to string comparison
+        // One parsable, one not: the parsed date is greater, whatever the text says
         assert_eq!(
             compare_versions("2024.01.15", "zzz", &VersionFormat::Date),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("zzz", "2024.01.15", &VersionFormat::Date),
             Ordering::Less
         );
+    }
+
+    #[test]
+    fn date_format_unparsable_text_does_not_break_transitivity() {
+        let cmp = |a: &str, b: &str| compare_versions(a, b, &VersionFormat::Date);
+        // "2026.2" has no day, so it does not parse; it sorts below both dates.
+        assert_eq!(cmp("2026.3.5", "2026.10.1"), Ordering::Less);
+        assert_eq!(cmp("2026.2", "2026.3.5"), Ordering::Less);
+        assert_eq!(cmp("2026.2", "2026.10.1"), Ordering::Less);
     }
 
     #[test]

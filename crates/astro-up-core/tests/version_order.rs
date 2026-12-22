@@ -31,8 +31,7 @@ fn version_text() -> impl Strategy<Value = String> {
 
 /// Calendar dates (the day stops at 28) with one separator used twice, padded or not, with
 /// and without trailing text. Mixed separators and impossible dates such as `2026.2.30` do
-/// not parse, and `compare_versions` compares unparseable text by string against a parsed
-/// date, which is not transitive (see the known-defect test below).
+/// not parse; `date_or_unparseable_text` covers those.
 fn date_text() -> impl Strategy<Value = String> {
     (
         2000u32..2060,
@@ -51,6 +50,19 @@ fn date_text() -> impl Strategy<Value = String> {
                 format!("{year}{sep}{month}{sep}{day}{suffix}")
             }
         })
+}
+
+/// Dates and near-dates drawn from a narrow range (months 2, 3 and 10 of 2026 first), so that text and parsed dates interleave
+/// in both orders: `2026.3.5` and `2026.10.1` parse, `2026.2` has no day, `2026.2.30` does
+/// not exist and `zzz` is not numeric. The Date property therefore reaches the
+/// unparseable-text fallback and the parsed-versus-unparseable comparison.
+fn date_or_unparseable_text() -> impl Strategy<Value = String> {
+    prop_oneof![
+        6 => "2026\\.(2|3|10)(\\.[1-9])?",
+        2 => "202[67]\\.[0-9]{1,2}(\\.[0-9]{1,2})?",
+        1 => date_text(),
+        1 => "\\PC{0,8}",
+    ]
 }
 
 /// The order laws for a comparison function over three values: reflexive, antisymmetric
@@ -111,25 +123,26 @@ proptest! {
     }
 
     #[test]
-    fn compare_date_is_a_total_order(a in date_text(), b in date_text(), c in date_text()) {
+    fn compare_date_is_a_total_order(
+        a in date_or_unparseable_text(),
+        b in date_or_unparseable_text(),
+        c in date_or_unparseable_text(),
+    ) {
         check_total_order(&a, &b, &c, |x, y| compare_versions(x, y, &VersionFormat::Date));
     }
 }
 
-/// Known defect, pinned so the generator's exclusion stays honest: with the Date format, an
-/// unparseable string is compared by text against a parsed date, so
-/// `2026.3.5` < `2026.10.1` (dates), `2026.10.1` < `2026.2` and `2026.2` < `2026.3.5` (text)
-/// is a cycle. `compare_semver` avoids this by sorting unparseable strings below parsed
-/// ones; changing the Date arm would also change `date_format_unparsable_fallback`, so it is
-/// reported instead of fixed here.
+/// Regression: an unparseable string used to be compared by text against a parsed date, so
+/// `2026.3.5` < `2026.10.1` (dates) but `2026.10.1` < `2026.2` < `2026.3.5` (text) formed a
+/// cycle. Unparseable strings now sort below every parsed date, so the order is transitive.
 #[test]
-fn compare_date_unparseable_text_makes_a_cycle_known_defect() {
+fn compare_date_orders_unparseable_text_transitively() {
     let cmp = |x: &str, y: &str| compare_versions(x, y, &VersionFormat::Date);
     let (a, b, c) = ("2026.3.5", "2026.10.1", "2026.2");
-    assert_eq!(
-        (cmp(a, b), cmp(b, c), cmp(c, a)),
-        (Ordering::Less, Ordering::Less, Ordering::Less)
-    );
+    assert_eq!(cmp(a, b), Ordering::Less);
+    assert_eq!(cmp(c, a), Ordering::Less);
+    assert_eq!(cmp(c, b), Ordering::Less);
+    check_total_order(a, b, c, cmp);
 }
 
 /// Every generated date parses, so the Date property never reaches the string fallback.
