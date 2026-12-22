@@ -244,9 +244,11 @@ jobs:
           # For now, append raw detection section
           # (Full TOML manipulation deferred to when we have a proper serializer in CI)
           if ! grep -q '^\[detection\]' "$MANIFEST_FILE"; then
-            echo "" >> "$MANIFEST_FILE"
-            echo "[detection]" >> "$MANIFEST_FILE"
-            echo "$DETECTION_TOML" >> "$MANIFEST_FILE"
+            {
+              echo ""
+              echo "[detection]"
+              echo "$DETECTION_TOML"
+            } >> "$MANIFEST_FILE"
           fi
 
           git add "$MANIFEST_FILE"
