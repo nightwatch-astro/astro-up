@@ -1,0 +1,70 @@
+# Saves the caches that pull requests and the merge queue restore.
+#
+# GitHub scopes a cache to the branch that saved it. A pull request reads the caches of main, and
+# the merge queue cannot read what an earlier queue run saved, so only a run on main helps them
+# (docs/caching.md in sjors-agentic/ci-workflows). setup-ci saves on a push to the default branch
+# and on a schedule, never on a pull request or a merge group. This workflow runs the legs of
+# ci.yml that restore a cache, with the same shared workflows, job ids and cache keys, on every
+# push to main, so the first run after a merge or a lockfile change finds a warm cache. nightly.yml
+# keeps the Windows caches alive in a week without a push.
+#
+# It runs the full legs, not the affected part, so every package's build lands in the cache. The
+# frontend has no Rust cache and is not called.
+name: warm-cache
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+# A run that is cancelled saves nothing, so a newer push waits for the running one.
+concurrency:
+  group: warm-cache
+  cancel-in-progress: false
+
+jobs:
+  lint:
+    name: Rust Lint
+    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
+    permissions:
+      contents: read
+    with:
+      languages: '["rust"]'
+      parts: '["lang"]'
+      task: ci-lint-rust
+      timeout-minutes: 30
+
+  rust:
+    name: Rust Tests
+    uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
+    permissions:
+      contents: read
+    with:
+      runner: nextest
+      args: --exclude astro-up --exclude astro-up-gui
+      setup: '{"tools": "rust@stable"}'
+
+  windows-clippy:
+    name: Windows Clippy
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: clippy
+
+  windows-unit:
+    name: Windows Unit Tests
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: unit
+
+  windows-integration:
+    name: Windows Integration Tests
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+    with:
+      suite: integration
