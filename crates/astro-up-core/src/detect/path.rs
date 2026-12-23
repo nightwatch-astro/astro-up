@@ -184,3 +184,5 @@ mod tests {
         assert_eq!(resolver.expand("{program_files}/NINA/NINA.exe"), None);
     }
 }
+
+// scratch proof
