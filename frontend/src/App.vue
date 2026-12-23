@@ -105,116 +105,164 @@ async function setupBackendLogListener() {
   }
 }
 
-// Wire core events to operations dock, log panel, and error toasts (T036/T037)
-useCoreEvents((event: CoreEvent) => {
-  // Forward events to log panel (skip high-frequency progress events — shown in operations dock)
-  if (event.type !== "download_progress" && event.type !== "scan_progress" && event.type !== "backup_progress") {
-    logPanel.value?.addEntry({
-      timestamp: new Date().toISOString(),
-      level: event.type.includes("error") || event.type.includes("failed") ? "error" : "info",
-      target: "core",
-      message: `[${event.type}] ${JSON.stringify(event.data)}`,
-    });
-  }
+type EventOf<T extends CoreEvent["type"]> = Extract<CoreEvent, { type: T }>;
 
-  // Map events to operations progress
-  if (event.type === "download_progress") {
-    const pct = Math.round(event.data.progress * 100);
-    updateProgress(pct, `Downloading: ${pct}%`);
-  } else if (event.type === "scan_progress") {
-    updateProgress(event.data.progress, `Scanning: ${event.data.current_id}`);
-  } else if (event.type === "backup_progress") {
-    const pct = Math.round((event.data.files_processed / event.data.total_files) * 100);
-    updateProgress(pct, `Backing up: ${event.data.files_processed}/${event.data.total_files}`);
-  } else if (event.type === "package_started") {
-    // User-initiated operations already call startOperation() in their view components.
-    // Only update the label here for queue mode (where the active package changes).
-    if (queueActive.value) {
-      const item = currentItem.value;
-      const label = item ? `Updating ${item.packageName}` : `Updating ${event.data.package_id}`;
-      startOperation(event.data.package_id, label);
-    } else {
-      addStep("info", `Package: ${event.data.package_id}`);
-    }
-  } else if (event.type === "download_started") {
-    addStep("info", "Download started");
-  } else if (event.type === "download_complete") {
-    addStep("info", "Download complete");
-  } else if (event.type === "process_blocking") {
-    if (queueActive.value) {
-      markCurrentBlocked(event.data.process_name, event.data.pid);
-      if (appConfig.value?.notifications?.show_warnings !== false) {
-        toast.add({
-          severity: "warn",
-          summary: `Skipped ${event.data.package_id}`,
-          detail: `${event.data.process_name} is running (PID ${event.data.pid})`,
-          life: toastLife(),
-        });
-      }
-    } else {
-      if (appConfig.value?.notifications?.show_errors !== false) {
-        toast.add({
-          severity: "error",
-          summary: "Application is running",
-          detail: `Please close ${event.data.process_name} (PID ${event.data.pid}) before installing or updating ${event.data.package_id}.`,
-          life: toastLife(10000),
-        });
-      }
-    }
-  } else if (event.type === "scan_started") {
-    // Only log — do NOT create an operation for background auto-scans.
-    // User-initiated scans already call startOperation() in InstalledView/DashboardView
-    // before triggering the mutation, so they're tracked correctly.
-    // Creating an operation here for scheduler-triggered scans would block
-    // user actions with "An operation is already in progress" (#1023).
-    logger.debug("core-events", "scan_started (background)");
-  } else if (event.type === "scan_complete") {
-    // Only complete if the active operation is a scan — don't kill installs
-    if (operation.value?.id === "scan") completeOperation();
-  } else if (event.type === "backup_started" || event.type === "restore_started" || event.type === "install_started") {
-    addStep("info", `${event.type}`);
-  } else if (event.type === "backup_complete" || event.type === "restore_complete" || event.type === "install_complete") {
-    addStep("info", `${event.type}`);
-  } else if (event.type === "package_complete") {
-    if (event.data.status === "failed") {
-      const reason = event.data.error ?? "unknown error";
-      if (queueActive.value) markCurrentFailed(reason);
-      failOperation(`${event.data.package_id}: ${reason}`);
-    } else {
-      if (queueActive.value) markCurrentComplete();
-      if (event.data.download_path) {
-        addStep("info", `Downloaded to: ${event.data.download_path}`);
-      }
-      completeOperation();
-    }
-  } else if (event.type === "orchestration_complete") {
-    if (!queueActive.value) {
-      addStep("info", `Done: ${event.data.succeeded} succeeded, ${event.data.failed} failed`);
-      // Safety: ensure operation is marked complete even if package_complete was missed
-      if (isRunning.value) {
-        if (event.data.failed > 0) {
-          failOperation(`${event.data.failed} package(s) failed`);
-        } else {
-          completeOperation();
-        }
-      }
-    }
-  }
+// High-frequency progress events are shown in the operations dock, not the log panel.
+const PROGRESS_EVENT_TYPES: ReadonlySet<CoreEvent["type"]> = new Set([
+  "download_progress",
+  "scan_progress",
+  "backup_progress",
+]);
 
-  // Error handling -> toasts + error log (FR-028)
-  if (event.type === "error" || event.type === "install_failed") {
-    const detail = "error" in event.data ? event.data.error : "Unknown error";
-    failOperation(detail);
-    addEntry("error", `Operation failed: ${event.data.id}`, detail);
-    if (appConfig.value?.notifications?.show_errors !== false) {
+function logCoreEvent(event: CoreEvent) {
+  if (PROGRESS_EVENT_TYPES.has(event.type)) return;
+  logPanel.value?.addEntry({
+    timestamp: new Date().toISOString(),
+    level: event.type.includes("error") || event.type.includes("failed") ? "error" : "info",
+    target: "core",
+    message: `[${event.type}] ${JSON.stringify(event.data)}`,
+  });
+}
+
+function handlePackageStarted(data: EventOf<"package_started">["data"]) {
+  // User-initiated operations already call startOperation() in their view components.
+  // Only update the label here for queue mode (where the active package changes).
+  if (queueActive.value) {
+    const item = currentItem.value;
+    const label = item ? `Updating ${item.packageName}` : `Updating ${data.package_id}`;
+    startOperation(data.package_id, label);
+  } else {
+    addStep("info", `Package: ${data.package_id}`);
+  }
+}
+
+function handleProcessBlocking(data: EventOf<"process_blocking">["data"]) {
+  if (queueActive.value) {
+    markCurrentBlocked(data.process_name, data.pid);
+    if (appConfig.value?.notifications?.show_warnings !== false) {
       toast.add({
-        severity: "error",
-        summary: `Error: ${event.data.id}`,
-        detail,
+        severity: "warn",
+        summary: `Skipped ${data.package_id}`,
+        detail: `${data.process_name} is running (PID ${data.pid})`,
         life: toastLife(),
       });
     }
+  } else if (appConfig.value?.notifications?.show_errors !== false) {
+    toast.add({
+      severity: "error",
+      summary: "Application is running",
+      detail: `Please close ${data.process_name} (PID ${data.pid}) before installing or updating ${data.package_id}.`,
+      life: toastLife(10000),
+    });
   }
+}
+
+function handlePackageComplete(data: EventOf<"package_complete">["data"]) {
+  if (data.status === "failed") {
+    const reason = data.error ?? "unknown error";
+    if (queueActive.value) markCurrentFailed(reason);
+    failOperation(`${data.package_id}: ${reason}`);
+    return;
+  }
+  if (queueActive.value) markCurrentComplete();
+  if (data.download_path) {
+    addStep("info", `Downloaded to: ${data.download_path}`);
+  }
+  completeOperation();
+}
+
+function handleOrchestrationComplete(data: EventOf<"orchestration_complete">["data"]) {
+  if (queueActive.value) return;
+  addStep("info", `Done: ${data.succeeded} succeeded, ${data.failed} failed`);
+  // Safety: ensure operation is marked complete even if package_complete was missed
+  if (!isRunning.value) return;
+  if (data.failed > 0) {
+    failOperation(`${data.failed} package(s) failed`);
+  } else {
+    completeOperation();
+  }
+}
+
+// Error handling -> toasts + error log (FR-028)
+function handleFailureEvent(event: EventOf<"error" | "install_failed">) {
+  const detail = "error" in event.data ? event.data.error : "Unknown error";
+  failOperation(detail);
+  addEntry("error", `Operation failed: ${event.data.id}`, detail);
+  if (appConfig.value?.notifications?.show_errors !== false) {
+    toast.add({
+      severity: "error",
+      summary: `Error: ${event.data.id}`,
+      detail,
+      life: toastLife(),
+    });
+  }
+}
+
+// Map events to operations progress
+function applyCoreEvent(event: CoreEvent) {
+  switch (event.type) {
+    case "download_progress": {
+      const pct = Math.round(event.data.progress * 100);
+      updateProgress(pct, `Downloading: ${pct}%`);
+      break;
+    }
+    case "scan_progress":
+      updateProgress(event.data.progress, `Scanning: ${event.data.current_id}`);
+      break;
+    case "backup_progress": {
+      const pct = Math.round((event.data.files_processed / event.data.total_files) * 100);
+      updateProgress(pct, `Backing up: ${event.data.files_processed}/${event.data.total_files}`);
+      break;
+    }
+    case "package_started":
+      handlePackageStarted(event.data);
+      break;
+    case "download_started":
+      addStep("info", "Download started");
+      break;
+    case "download_complete":
+      addStep("info", "Download complete");
+      break;
+    case "process_blocking":
+      handleProcessBlocking(event.data);
+      break;
+    case "scan_started":
+      // Only log — do NOT create an operation for background auto-scans.
+      // User-initiated scans already call startOperation() in InstalledView/DashboardView
+      // before triggering the mutation, so they're tracked correctly.
+      // Creating an operation here for scheduler-triggered scans would block
+      // user actions with "An operation is already in progress" (#1023).
+      logger.debug("core-events", "scan_started (background)");
+      break;
+    case "scan_complete":
+      // Only complete if the active operation is a scan — don't kill installs
+      if (operation.value?.id === "scan") completeOperation();
+      break;
+    case "backup_started":
+    case "restore_started":
+    case "install_started":
+    case "backup_complete":
+    case "restore_complete":
+    case "install_complete":
+      addStep("info", `${event.type}`);
+      break;
+    case "package_complete":
+      handlePackageComplete(event.data);
+      break;
+    case "orchestration_complete":
+      handleOrchestrationComplete(event.data);
+      break;
+    case "error":
+    case "install_failed":
+      handleFailureEvent(event);
+      break;
+  }
+}
+
+// Wire core events to operations dock, log panel, and error toasts (T036/T037)
+useCoreEvents((event: CoreEvent) => {
+  logCoreEvent(event);
+  applyCoreEvent(event);
 });
 
 // Listen for self-update availability

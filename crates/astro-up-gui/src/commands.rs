@@ -435,32 +435,9 @@ pub async fn save_config(
     let store = state.open_config_store()?;
     let current = state.config.lock().clone();
 
-    if let Some(obj) = config.as_object() {
-        for (section, values) in obj {
-            if let Some(inner) = values.as_object() {
-                for (key, value) in inner {
-                    // Skip null values — they represent "use default"
-                    if value.is_null() {
-                        continue;
-                    }
-                    let dotpath = format!("{section}.{key}");
-                    let str_value = match value {
-                        serde_json::Value::String(s) => s.clone(),
-                        serde_json::Value::Bool(b) => b.to_string(),
-                        serde_json::Value::Number(n) => n.to_string(),
-                        other => other.to_string(),
-                    };
-                    // Skip empty strings for path-type fields
-                    if str_value.is_empty()
-                        && (dotpath.ends_with("_dir") || dotpath.ends_with("_file"))
-                    {
-                        continue;
-                    }
-                    if let Err(e) = config::config_set(&store, &current, &dotpath, &str_value) {
-                        tracing::warn!(key = dotpath, error = %e, "Failed to save config key");
-                    }
-                }
-            }
+    for (dotpath, str_value) in config_entries(&config) {
+        if let Err(e) = config::config_set(&store, &current, &dotpath, &str_value) {
+            tracing::warn!(key = dotpath, error = %e, "Failed to save config key");
         }
     }
 
@@ -476,6 +453,35 @@ pub async fn save_config(
         "Command completed"
     );
     Ok(())
+}
+
+/// Flatten `{section: {key: value}}` JSON into `("section.key", "value")` pairs for the config store.
+///
+/// Skips null values (they mean "use default") and empty strings for path-type fields
+/// (`*_dir`, `*_file`).
+fn config_entries(config: &serde_json::Value) -> Vec<(String, String)> {
+    let Some(sections) = config.as_object() else {
+        return Vec::new();
+    };
+    sections
+        .iter()
+        .filter_map(|(section, values)| Some((section, values.as_object()?)))
+        .flat_map(|(section, inner)| {
+            inner
+                .iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(move |(key, value)| {
+                    let str_value = match value {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    (format!("{section}.{key}"), str_value)
+                })
+        })
+        .filter(|(dotpath, str_value)| {
+            !(str_value.is_empty() && (dotpath.ends_with("_dir") || dotpath.ends_with("_file")))
+        })
+        .collect()
 }
 
 // --- Long-running operation commands ---
@@ -1204,4 +1210,42 @@ pub async fn complete_survey(state: State<'_, AppState>) -> Result<(), CoreError
         .map_err(|e| CoreError::from(e.to_string()))?;
     state.config.lock().ui.survey_completed_at = Some(now);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::config_entries;
+
+    #[test]
+    fn config_entries_flattens_sections_and_skips_defaults() {
+        let config = serde_json::json!({
+            "ui": { "theme": "dark", "scale": 3, "compact": true, "unset": null },
+            "paths": { "download_dir": "", "cache_dir": "/cache", "log_file": "" },
+            "logging": { "level": "" },
+            "lists": { "items": [1, 2] },
+            "not_a_section": 5,
+        });
+
+        let mut entries = config_entries(&config);
+        entries.sort();
+
+        let expected: Vec<(String, String)> = [
+            ("lists.items", "[1,2]"),
+            ("logging.level", ""),
+            ("paths.cache_dir", "/cache"),
+            ("ui.compact", "true"),
+            ("ui.scale", "3"),
+            ("ui.theme", "dark"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        assert_eq!(entries, expected);
+    }
+
+    #[test]
+    fn config_entries_of_non_object_is_empty() {
+        let entries: Vec<(String, String)> = config_entries(&serde_json::json!([1]));
+        assert_eq!(entries, Vec::new());
+    }
 }

@@ -13,7 +13,7 @@ pub mod uninstall;
 pub(crate) mod wide;
 pub mod zip;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use tracing::{debug, info, instrument, warn};
@@ -80,19 +80,7 @@ impl InstallerService {
             return result;
         }
 
-        // Pre-install hooks (abort on failure)
-        for hook_cmd in &config.pre_install {
-            info!(hook = %hook_cmd, "running pre-install hook");
-            if let Err(e) = hooks::run_hook(hook_cmd).await {
-                if let Err(send_err) = request.event_tx.send(Event::InstallFailed {
-                    id: request.package_id.clone(),
-                    error: format!("pre-install hook failed: {e}"),
-                }) {
-                    debug!("failed to send InstallFailed event: {send_err}");
-                }
-                return Err(e);
-            }
-        }
+        self.run_pre_install_hooks(request).await?;
 
         // Proactive elevation: if the manifest declares elevation required and we
         // are not already running as admin, we note this so the installer spawn
@@ -109,7 +97,52 @@ impl InstallerService {
             info!("installer requires elevation — will launch with elevated privileges");
         }
 
-        // upgrade_behavior = uninstall_previous
+        Self::apply_upgrade_behavior(request).await?;
+
+        // Execute based on method (with zip_wrapped pre-extraction)
+        let result = if config.zip_wrapped {
+            // Extract zip first, then run inner installer
+            info!(package = %request.package_id, "zip_wrapped: extracting before install");
+            self.handle_zip_wrapped_install(request, config, needs_elevation)
+                .await
+        } else {
+            match config.method {
+                InstallMethod::Zip => self.handle_zip_install(request).await,
+                InstallMethod::Portable => self.handle_portable_install(request).await,
+                _ => self.handle_exe_install(request, needs_elevation).await,
+            }
+        };
+
+        if result.is_ok() {
+            self.run_post_install_steps(request, &result).await;
+        }
+
+        emit_completion_event(request, &result);
+
+        self.record_metrics(&request.package_id, start);
+        result
+    }
+
+    /// Pre-install hooks (abort on failure).
+    async fn run_pre_install_hooks(&self, request: &InstallRequest) -> Result<(), CoreError> {
+        for hook_cmd in &request.install_config.pre_install {
+            info!(hook = %hook_cmd, "running pre-install hook");
+            if let Err(e) = hooks::run_hook(hook_cmd).await {
+                if let Err(send_err) = request.event_tx.send(Event::InstallFailed {
+                    id: request.package_id.clone(),
+                    error: format!("pre-install hook failed: {e}"),
+                }) {
+                    debug!("failed to send InstallFailed event: {send_err}");
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// `upgrade_behavior`: uninstall the previous version, or deny the upgrade.
+    async fn apply_upgrade_behavior(request: &InstallRequest) -> Result<(), CoreError> {
+        let config = &request.install_config;
         if matches!(
             config.upgrade_behavior,
             Some(UpgradeBehavior::UninstallPrevious)
@@ -126,78 +159,41 @@ impl InstallerService {
                 package_id: request.package_id.clone(),
             });
         }
+        Ok(())
+    }
 
-        // Execute based on method (with zip_wrapped pre-extraction)
-        let result = if config.zip_wrapped {
-            // Extract zip first, then run inner installer
-            info!(package = %request.package_id, "zip_wrapped: extracting before install");
-            self.handle_zip_wrapped_install(request, config, needs_elevation)
-                .await
-        } else {
-            match config.method {
-                InstallMethod::Zip => self.handle_zip_install(request).await,
-                InstallMethod::Portable => self.handle_portable_install(request).await,
-                _ => self.handle_exe_install(request, needs_elevation).await,
+    /// Post-install hooks (warn on failure, don't abort), then record the install in the ledger.
+    async fn run_post_install_steps(
+        &self,
+        request: &InstallRequest,
+        result: &Result<InstallResult, CoreError>,
+    ) {
+        for hook_cmd in &request.install_config.post_install {
+            info!(hook = %hook_cmd, "running post-install hook");
+            if let Err(e) = hooks::run_hook(hook_cmd).await {
+                warn!(hook = %hook_cmd, error = %e, "post-install hook failed");
             }
+        }
+
+        // Resolve install_path: installer result -> detection chain -> None
+        let result_path = match result {
+            Ok(InstallResult::Success { path } | InstallResult::SuccessRebootRequired { path }) => {
+                path.clone()
+            }
+            _ => None,
         };
-
-        // Post-install hooks (warn on failure, don't abort)
-        if result.is_ok() {
-            for hook_cmd in &config.post_install {
-                info!(hook = %hook_cmd, "running post-install hook");
-                if let Err(e) = hooks::run_hook(hook_cmd).await {
-                    warn!(hook = %hook_cmd, error = %e, "post-install hook failed");
-                }
-            }
-
-            // Resolve install_path: installer result -> detection chain -> None
-            let result_path = match &result {
-                Ok(InstallResult::Success { path })
-                | Ok(InstallResult::SuccessRebootRequired { path }) => path.clone(),
-                _ => None,
-            };
-            let install_path = if result_path.is_some() {
-                result_path
-            } else {
-                self.resolve_install_path_via_detection(&request.detection_config)
-                    .await
-            };
-            let entry = ledger::record_install(
-                &request.package_id,
-                &request.version,
-                install_path.as_deref(),
-            );
-            info!(package = %entry.package_id, "recorded install in ledger");
-        }
-
-        // Emit completion events
-        match &result {
-            Ok(InstallResult::Success { .. } | InstallResult::Cancelled) => {
-                if let Err(e) = request.event_tx.send(Event::InstallComplete {
-                    id: request.package_id.clone(),
-                }) {
-                    debug!("failed to send InstallComplete event: {e}");
-                }
-            }
-            Ok(InstallResult::SuccessRebootRequired { .. }) => {
-                if let Err(e) = request.event_tx.send(Event::InstallRebootRequired {
-                    id: request.package_id.clone(),
-                }) {
-                    debug!("failed to send InstallRebootRequired event: {e}");
-                }
-            }
-            Err(e) => {
-                if let Err(send_err) = request.event_tx.send(Event::InstallFailed {
-                    id: request.package_id.clone(),
-                    error: e.to_string(),
-                }) {
-                    debug!("failed to send InstallFailed event: {send_err}");
-                }
-            }
-        }
-
-        self.record_metrics(&request.package_id, start);
-        result
+        let install_path = if result_path.is_some() {
+            result_path
+        } else {
+            self.resolve_install_path_via_detection(&request.detection_config)
+                .await
+        };
+        let entry = ledger::record_install(
+            &request.package_id,
+            &request.version,
+            install_path.as_deref(),
+        );
+        info!(package = %entry.package_id, "recorded install in ledger");
     }
 
     async fn handle_exe_install(
@@ -236,60 +232,20 @@ impl InstallerService {
 
         let outcome = interpret_exit_code(exit_code, config);
 
-        match outcome {
-            ExitCodeOutcome::Success => Ok(InstallResult::Success { path: None }),
-            ExitCodeOutcome::SuccessRebootRequired => {
-                Ok(InstallResult::SuccessRebootRequired { path: None })
-            }
-            ExitCodeOutcome::ElevationRequired => {
-                // Reactive elevation: the installer returned exit code 740 at
-                // runtime even though the manifest didn't declare elevation.
-                // Retry with elevated spawn instead of re-executing the app.
-                #[cfg(windows)]
-                {
-                    info!("reactive elevation (exit code 740), retrying installer with elevation");
-                    let retry_code = if matches!(config.method, InstallMethod::Burn) {
-                        elevation::spawn_elevated_with_job(&exe, &args, request.timeout).await?
-                    } else {
-                        elevation::spawn_elevated(&exe, &args, request.timeout).await?
-                    };
-                    let retry_outcome = interpret_exit_code(retry_code, config);
-                    match retry_outcome {
-                        ExitCodeOutcome::Success => Ok(InstallResult::Success { path: None }),
-                        ExitCodeOutcome::SuccessRebootRequired => {
-                            Ok(InstallResult::SuccessRebootRequired { path: None })
-                        }
-                        ExitCodeOutcome::ElevationRequired => Err(CoreError::ElevationRequired),
-                        ExitCodeOutcome::Failed { code, semantic } => {
-                            if let Some(known) = semantic {
-                                Err(CoreError::InstallerFailed {
-                                    exit_code: code,
-                                    response: known,
-                                })
-                            } else {
-                                Err(CoreError::Io(std::io::Error::other(format!(
-                                    "installer failed with exit code {code}"
-                                ))))
-                            }
-                        }
-                    }
-                }
-                #[cfg(not(windows))]
-                Err(CoreError::ElevationRequired)
-            }
-            ExitCodeOutcome::Failed { code, semantic } => {
-                if let Some(known) = semantic {
-                    Err(CoreError::InstallerFailed {
-                        exit_code: code,
-                        response: known,
-                    })
-                } else {
-                    Err(CoreError::Io(std::io::Error::other(format!(
-                        "installer failed with exit code {code}"
-                    ))))
-                }
-            }
+        // Reactive elevation: the installer returned exit code 740 at
+        // runtime even though the manifest didn't declare elevation.
+        // Retry with elevated spawn instead of re-executing the app.
+        #[cfg(windows)]
+        if matches!(outcome, ExitCodeOutcome::ElevationRequired) {
+            info!("reactive elevation (exit code 740), retrying installer with elevation");
+            let retry_code = if matches!(config.method, InstallMethod::Burn) {
+                elevation::spawn_elevated_with_job(&exe, &args, request.timeout).await?
+            } else {
+                elevation::spawn_elevated(&exe, &args, request.timeout).await?
+            };
+            return outcome_to_result(interpret_exit_code(retry_code, config));
         }
+        outcome_to_result(outcome)
     }
 
     fn resolve_install_dir(&self, request: &InstallRequest) -> PathBuf {
@@ -330,30 +286,13 @@ impl InstallerService {
 
         // Find the inner installer (first .exe or .msi)
         // When zip_inner_path is set, search only that subfolder (e.g., "x64")
-        let search_dir = if let Some(ref inner_path) = config.zip_inner_path {
-            let inner = extract_path.join(inner_path);
-            if inner.exists() {
-                inner
-            } else {
-                extract_path.clone()
-            }
-        } else {
-            extract_path.clone()
-        };
-        let mut inner_installer = None;
-        if let Ok(mut entries) = tokio::fs::read_dir(&search_dir).await {
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                let path = entry.path();
-                if let Some(ext) = path.extension().and_then(|e| e.to_str())
-                    && (ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("msi"))
-                {
-                    inner_installer = Some(path);
-                    break;
-                }
-            }
-        }
-
-        let installer_path = inner_installer.ok_or_else(|| {
+        let search_dir = config
+            .zip_inner_path
+            .as_ref()
+            .map(|inner_path| extract_path.join(inner_path))
+            .filter(|inner| inner.exists())
+            .unwrap_or_else(|| extract_path.clone());
+        let installer_path = find_inner_installer(&search_dir).await.ok_or_else(|| {
             CoreError::Io(std::io::Error::other(format!(
                 "no exe or msi found inside zip for {}",
                 request.package_id
@@ -363,62 +302,35 @@ impl InstallerService {
         info!(inner = %installer_path.display(), method = %config.method, "running inner installer");
 
         // Dispatch to the appropriate handler based on the method
-        match config.method {
-            InstallMethod::DownloadOnly => {
-                // Plain zip with no installer — just keep the extracted files
-                let dest = self.resolve_install_dir(request);
-                if extract_path != dest {
-                    // rename may fail across filesystems; fall back to copy
-                    if tokio::fs::rename(&extract_path, &dest).await.is_err() {
-                        std::fs::rename(&extract_path, &dest)?;
-                    }
-                }
-                Ok(InstallResult::Success { path: Some(dest) })
-            }
-            _ => {
-                // Run the inner installer
-                let (exe, args) = build_args(
-                    config,
-                    &installer_path,
-                    request.install_dir.as_deref(),
-                    request.quiet,
-                    &request.install_scope,
-                );
-                let exit_code = if needs_elevation && matches!(config.method, InstallMethod::Burn) {
-                    elevation::spawn_elevated_with_job(&exe, &args, request.timeout).await?
-                } else if needs_elevation {
-                    elevation::spawn_elevated(&exe, &args, request.timeout).await?
-                } else {
-                    process::spawn_simple(
-                        &exe,
-                        &args,
-                        request.timeout,
-                        request.cancel_token.clone(),
-                    )
-                    .await?
-                };
-                let outcome = interpret_exit_code(exit_code, config);
-                match outcome {
-                    ExitCodeOutcome::Success => Ok(InstallResult::Success { path: None }),
-                    ExitCodeOutcome::SuccessRebootRequired => {
-                        Ok(InstallResult::SuccessRebootRequired { path: None })
-                    }
-                    ExitCodeOutcome::ElevationRequired => Err(CoreError::ElevationRequired),
-                    ExitCodeOutcome::Failed { code, semantic } => {
-                        if let Some(known) = semantic {
-                            Err(CoreError::InstallerFailed {
-                                exit_code: code,
-                                response: known,
-                            })
-                        } else {
-                            Err(CoreError::Io(std::io::Error::other(format!(
-                                "installer failed with exit code {code}"
-                            ))))
-                        }
-                    }
+        if config.method == InstallMethod::DownloadOnly {
+            // Plain zip with no installer — just keep the extracted files
+            let dest = self.resolve_install_dir(request);
+            if extract_path != dest {
+                // rename may fail across filesystems; fall back to copy
+                if tokio::fs::rename(&extract_path, &dest).await.is_err() {
+                    std::fs::rename(&extract_path, &dest)?;
                 }
             }
+            return Ok(InstallResult::Success { path: Some(dest) });
         }
+
+        // Run the inner installer
+        let (exe, args) = build_args(
+            config,
+            &installer_path,
+            request.install_dir.as_deref(),
+            request.quiet,
+            &request.install_scope,
+        );
+        let exit_code = if needs_elevation && matches!(config.method, InstallMethod::Burn) {
+            elevation::spawn_elevated_with_job(&exe, &args, request.timeout).await?
+        } else if needs_elevation {
+            elevation::spawn_elevated(&exe, &args, request.timeout).await?
+        } else {
+            process::spawn_simple(&exe, &args, request.timeout, request.cancel_token.clone())
+                .await?
+        };
+        outcome_to_result(interpret_exit_code(exit_code, config))
     }
 
     async fn handle_portable_install(
@@ -565,5 +477,71 @@ impl Installer for InstallerService {
                 | InstallMethod::Portable
                 | InstallMethod::DownloadOnly
         )
+    }
+}
+
+/// Map an installer exit-code outcome to the install result.
+fn outcome_to_result(outcome: ExitCodeOutcome) -> Result<InstallResult, CoreError> {
+    match outcome {
+        ExitCodeOutcome::Success => Ok(InstallResult::Success { path: None }),
+        ExitCodeOutcome::SuccessRebootRequired => {
+            Ok(InstallResult::SuccessRebootRequired { path: None })
+        }
+        ExitCodeOutcome::ElevationRequired => Err(CoreError::ElevationRequired),
+        ExitCodeOutcome::Failed {
+            code,
+            semantic: Some(known),
+        } => Err(CoreError::InstallerFailed {
+            exit_code: code,
+            response: known,
+        }),
+        ExitCodeOutcome::Failed {
+            code,
+            semantic: None,
+        } => Err(CoreError::Io(std::io::Error::other(format!(
+            "installer failed with exit code {code}"
+        )))),
+    }
+}
+
+/// First `.exe` or `.msi` directly inside `dir`.
+async fn find_inner_installer(dir: &Path) -> Option<PathBuf> {
+    let mut entries = tokio::fs::read_dir(dir).await.ok()?;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str())
+            && (ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("msi"))
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Emit the terminal install event for `result`.
+fn emit_completion_event(request: &InstallRequest, result: &Result<InstallResult, CoreError>) {
+    match result {
+        Ok(InstallResult::Success { .. } | InstallResult::Cancelled) => {
+            if let Err(e) = request.event_tx.send(Event::InstallComplete {
+                id: request.package_id.clone(),
+            }) {
+                debug!("failed to send InstallComplete event: {e}");
+            }
+        }
+        Ok(InstallResult::SuccessRebootRequired { .. }) => {
+            if let Err(e) = request.event_tx.send(Event::InstallRebootRequired {
+                id: request.package_id.clone(),
+            }) {
+                debug!("failed to send InstallRebootRequired event: {e}");
+            }
+        }
+        Err(e) => {
+            if let Err(send_err) = request.event_tx.send(Event::InstallFailed {
+                id: request.package_id.clone(),
+                error: e.to_string(),
+            }) {
+                debug!("failed to send InstallFailed event: {send_err}");
+            }
+        }
     }
 }

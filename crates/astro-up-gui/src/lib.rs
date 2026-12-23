@@ -259,36 +259,28 @@ async fn run_background_scan(handle: &AppHandle) {
     }
 }
 
-pub fn run() {
-    // Resolve data dir early for file logging
-    let data_dir = directories::ProjectDirs::from("com", "nightwatch", "astro-up").map_or_else(
-        || std::env::temp_dir().join("astro-up"),
-        |d| d.data_dir().to_path_buf(),
-    );
-    let log_dir = data_dir.join("logs");
-    let _ = std::fs::create_dir_all(&log_dir);
-
-    // Load config for log settings (best-effort — defaults if DB doesn't exist yet)
-    let log_config = {
-        let db_path = data_dir.join("astro-up.db");
-        let paths = astro_up_core::config::PathsConfig {
-            data_dir,
-            ..astro_up_core::config::PathsConfig::default()
-        };
-        astro_up_core::config::load_config(&db_path, paths, log_dir.join("astro-up.log"), &[])
-            .map_or_default(|c| c.logging)
+/// Load the logging settings (best-effort — defaults if the DB doesn't exist yet).
+fn load_log_config(
+    data_dir: std::path::PathBuf,
+    log_dir: &std::path::Path,
+) -> astro_up_core::config::LogConfig {
+    let db_path = data_dir.join("astro-up.db");
+    let paths = astro_up_core::config::PathsConfig {
+        data_dir,
+        ..astro_up_core::config::PathsConfig::default()
     };
+    astro_up_core::config::load_config(&db_path, paths, log_dir.join("astro-up.log"), &[])
+        .map_or_default(|c| c.logging)
+}
 
-    // Prune old log files before creating new ones
-    astro_up_core::logging::prune_old_logs(&log_dir, log_config.max_age_days);
-
-    // Init tracing: stderr (info) + file (debug, daily rotation) + frontend forwarding (debug+)
+/// Init tracing: stderr (info) + file (debug, daily rotation) + frontend forwarding (debug+).
+fn init_tracing(log_dir: &std::path::Path) {
     let global_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("debug,hyper=info,reqwest=info,rustls=info"));
     let stderr_filter = EnvFilter::new("info,hyper=warn,reqwest=warn,rustls=warn");
 
     // File logging layer (daily rotation)
-    let file_appender = tracing_appender::rolling::daily(&log_dir, "astro-up-gui.log");
+    let file_appender = tracing_appender::rolling::daily(log_dir, "astro-up-gui.log");
     let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
     // Leak the guard so it lives for the entire process
     std::mem::forget(_guard);
@@ -308,6 +300,230 @@ pub fn run() {
         )
         .with(log_layer::FrontendLogLayer)
         .init();
+}
+
+/// Enforce minimum size when window-state plugin restores a too-small window.
+fn enforce_min_window_size(app: &tauri::App) {
+    if let Some(window) = app.get_webview_window("main") {
+        const MIN_WIDTH: u32 = 1024;
+        const MIN_HEIGHT: u32 = 680;
+        if let Ok(size) = window.inner_size() {
+            let w = size.width.max(MIN_WIDTH);
+            let h = size.height.max(MIN_HEIGHT);
+            if w != size.width || h != size.height {
+                let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w, h)));
+                tracing::info!(width = w, height = h, "Enforced minimum window size");
+            }
+        }
+        tracing::info!(label = "main", "Window created: {:?}", window.inner_size());
+    }
+}
+
+/// Wire autostart to config (#652).
+#[cfg(desktop)]
+fn sync_autostart(app: &tauri::App) {
+    use tauri_plugin_autostart::ManagerExt;
+    let autostart = app.autolaunch();
+    let state = app.state::<AppState>();
+    let want_autostart = state.config.lock().startup.start_at_login;
+    let is_enabled = autostart.is_enabled().unwrap_or(false);
+
+    if want_autostart && !is_enabled {
+        if let Err(e) = autostart.enable() {
+            tracing::warn!("Failed to enable autostart: {e}");
+        }
+    } else if !want_autostart
+        && is_enabled
+        && let Err(e) = autostart.disable()
+    {
+        tracing::warn!("Failed to disable autostart: {e}");
+    }
+    tracing::debug!(
+        enabled = autostart.is_enabled().unwrap_or(false),
+        config = want_autostart,
+        "Autostart status"
+    );
+}
+
+/// Hide window on startup if start_minimized is enabled (#991).
+fn hide_window_if_start_minimized(app: &tauri::App) {
+    let state = app.state::<AppState>();
+    let start_minimized = state.config.lock().startup.start_minimized;
+    if start_minimized && let Some(window) = app.get_webview_window("main") {
+        if let Err(e) = window.hide() {
+            tracing::warn!("Failed to hide window on start_minimized: {e}");
+        } else {
+            tracing::info!("Window hidden on startup (start_minimized enabled)");
+        }
+    }
+}
+
+/// Startup catalog sync — fetch if missing or stale.
+fn spawn_startup_catalog_sync(app: &tauri::App) {
+    let catalog_handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        let state = catalog_handle.state::<AppState>();
+        tracing::info!("Syncing catalog...");
+        let _ = catalog_handle.emit("catalog-status", "syncing");
+        match state.catalog_manager.ensure_catalog().await {
+            Ok(result) => {
+                tracing::info!(result = ?result, "Catalog sync complete");
+                let _ = catalog_handle.emit("catalog-status", "ready");
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "Catalog sync failed");
+                let _ = catalog_handle.emit("catalog-status", "error");
+            }
+        }
+    });
+}
+
+fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let start = std::time::Instant::now();
+
+    #[cfg(desktop)]
+    app.handle()
+        .plugin(tauri_plugin_updater::Builder::new().build())?;
+
+    // Wire the app handle so the tracing layer can emit to the frontend
+    log_layer::set_app_handle(app.handle().clone());
+
+    tracing::debug!("Plugins registered in {:?}", start.elapsed());
+
+    enforce_min_window_size(app);
+
+    tray::setup(app.handle())?;
+    tracing::debug!("System tray created");
+
+    #[cfg(desktop)]
+    sync_autostart(app);
+
+    hide_window_if_start_minimized(app);
+
+    spawn_startup_catalog_sync(app);
+
+    // Startup self-update check (T029)
+    let handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        check_for_app_update(&handle).await;
+    });
+
+    // Background periodic update check (T030)
+    spawn_background_update_timer(app.handle());
+
+    // Background scan scheduler — auto-scan on launch and/or periodic interval
+    spawn_scan_scheduler(app.handle());
+
+    // Background backup scheduler (#507)
+    spawn_backup_scheduler(app.handle());
+
+    tracing::info!(
+        version = astro_up_core::version().to_string().as_str(),
+        elapsed_ms = start.elapsed().as_millis() as u64,
+        "Astro-Up GUI initialized"
+    );
+    Ok(())
+}
+
+fn cancel_all_and_exit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let keys: Vec<String> = state.operations.iter().map(|r| r.key().clone()).collect();
+    for key in keys {
+        state.cancel_operation(&key);
+    }
+    tracing::info!("All operations cancelled, exiting");
+    state
+        .quit_requested
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    app.exit(0);
+}
+
+/// Ask whether to keep running operations in the background (minimize-to-tray ON)
+/// or cancel them and quit (minimize-to-tray OFF: confirm quit, no background option).
+fn confirm_close_with_active_operations(
+    app: AppHandle,
+    window: tauri::Window,
+    minimize_to_tray: bool,
+) {
+    tauri::async_runtime::spawn(async move {
+        if minimize_to_tray {
+            // Minimize-to-tray ON: offer background or cancel
+            let answer = app
+                .dialog()
+                .message("Operations are still running. Cancel them and quit, or continue in the background?")
+                .title("Active Operations")
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    "Continue in Background".into(),
+                    "Cancel & Quit".into(),
+                ))
+                .blocking_show();
+
+            if answer {
+                let _ = window.hide();
+            } else {
+                cancel_all_and_exit(&app);
+            }
+        } else {
+            // Minimize-to-tray OFF: confirm quit (no background option)
+            let answer = app
+                .dialog()
+                .message("Operations are still running. Cancel them and quit?")
+                .title("Active Operations")
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    "Wait".into(),
+                    "Cancel & Quit".into(),
+                ))
+                .blocking_show();
+
+            if !answer {
+                cancel_all_and_exit(&app);
+            }
+            // "Wait" — do nothing, window stays open
+        }
+    });
+}
+
+fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        let app = window.app_handle();
+        let state = app.state::<AppState>();
+
+        // Read close behavior from config (FR-030, #652)
+        let minimize_to_tray = state.config.lock().startup.minimize_to_tray_on_close;
+
+        // Prevent close — we'll handle it in all cases
+        api.prevent_close();
+
+        if state.has_active_operations() {
+            confirm_close_with_active_operations(app.clone(), window.clone(), minimize_to_tray);
+        } else if minimize_to_tray {
+            // No active operations — minimize to tray
+            let _ = window.hide();
+        } else {
+            // No active operations, no tray — quit entirely
+            state
+                .quit_requested
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            app.exit(0);
+        }
+    }
+}
+
+pub fn run() {
+    // Resolve data dir early for file logging
+    let data_dir = directories::ProjectDirs::from("com", "nightwatch", "astro-up").map_or_else(
+        || std::env::temp_dir().join("astro-up"),
+        |d| d.data_dir().to_path_buf(),
+    );
+    let log_dir = data_dir.join("logs");
+    let _ = std::fs::create_dir_all(&log_dir);
+
+    let log_config = load_log_config(data_dir, &log_dir);
+
+    // Prune old log files before creating new ones
+    astro_up_core::logging::prune_old_logs(&log_dir, log_config.max_age_days);
+
+    init_tracing(&log_dir);
 
     let mut builder = tauri::Builder::default();
 
@@ -335,7 +551,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .manage({
-            let data_dir = directories::ProjectDirs::from("com", "nightwatch", "astro-up").map_or_else(|| std::env::temp_dir().join("astro-up"), |d| d.data_dir().to_path_buf());
+            let data_dir = directories::ProjectDirs::from("com", "nightwatch", "astro-up")
+                .map_or_else(
+                    || std::env::temp_dir().join("astro-up"),
+                    |d| d.data_dir().to_path_buf(),
+                );
             std::fs::create_dir_all(&data_dir).expect("Failed to create data directory");
             AppState::new(&data_dir).expect("Failed to initialize app state")
         })
@@ -367,195 +587,8 @@ pub fn run() {
             commands::dismiss_survey,
             commands::complete_survey,
         ])
-        .setup(|app| {
-            let start = std::time::Instant::now();
-
-            #[cfg(desktop)]
-            app.handle()
-                .plugin(tauri_plugin_updater::Builder::new().build())?;
-
-            // Wire the app handle so the tracing layer can emit to the frontend
-            log_layer::set_app_handle(app.handle().clone());
-
-            tracing::debug!("Plugins registered in {:?}", start.elapsed());
-
-            if let Some(window) = app.get_webview_window("main") {
-                // Enforce minimum size when window-state plugin restores a too-small window
-                const MIN_WIDTH: u32 = 1024;
-                const MIN_HEIGHT: u32 = 680;
-                if let Ok(size) = window.inner_size() {
-                    let w = size.width.max(MIN_WIDTH);
-                    let h = size.height.max(MIN_HEIGHT);
-                    if w != size.width || h != size.height {
-                        let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(w, h)));
-                        tracing::info!(width = w, height = h, "Enforced minimum window size");
-                    }
-                }
-                tracing::info!(label = "main", "Window created: {:?}", window.inner_size());
-            }
-
-            tray::setup(app.handle())?;
-            tracing::debug!("System tray created");
-
-            // Wire autostart to config (#652)
-            #[cfg(desktop)]
-            {
-                use tauri_plugin_autostart::ManagerExt;
-                let autostart = app.autolaunch();
-                let state = app.state::<AppState>();
-                let want_autostart = state.config.lock().startup.start_at_login;
-                let is_enabled = autostart.is_enabled().unwrap_or(false);
-
-                if want_autostart && !is_enabled {
-                    if let Err(e) = autostart.enable() {
-                        tracing::warn!("Failed to enable autostart: {e}");
-                    }
-                } else if !want_autostart && is_enabled
-                    && let Err(e) = autostart.disable() {
-                        tracing::warn!("Failed to disable autostart: {e}");
-                    }
-                tracing::debug!(
-                    enabled = autostart.is_enabled().unwrap_or(false),
-                    config = want_autostart,
-                    "Autostart status"
-                );
-            }
-
-            // Hide window on startup if start_minimized is enabled (#991)
-            {
-                let state = app.state::<AppState>();
-                let start_minimized = state.config.lock().startup.start_minimized;
-                if start_minimized
-                    && let Some(window) = app.get_webview_window("main") {
-                        if let Err(e) = window.hide() {
-                            tracing::warn!("Failed to hide window on start_minimized: {e}");
-                        } else {
-                            tracing::info!("Window hidden on startup (start_minimized enabled)");
-                        }
-                    }
-            }
-
-            // Startup catalog sync — fetch if missing or stale
-            let catalog_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let state = catalog_handle.state::<AppState>();
-                tracing::info!("Syncing catalog...");
-                let _ = catalog_handle.emit("catalog-status", "syncing");
-                match state.catalog_manager.ensure_catalog().await {
-                    Ok(result) => {
-                        tracing::info!(result = ?result, "Catalog sync complete");
-                        let _ = catalog_handle.emit("catalog-status", "ready");
-                    }
-                    Err(e) => {
-                        tracing::error!(error = %e, "Catalog sync failed");
-                        let _ = catalog_handle.emit("catalog-status", "error");
-                    }
-                }
-            });
-
-            // Startup self-update check (T029)
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                check_for_app_update(&handle).await;
-            });
-
-            // Background periodic update check (T030)
-            spawn_background_update_timer(app.handle());
-
-            // Background scan scheduler — auto-scan on launch and/or periodic interval
-            spawn_scan_scheduler(app.handle());
-
-            // Background backup scheduler (#507)
-            spawn_backup_scheduler(app.handle());
-
-            tracing::info!(
-                version = astro_up_core::version().to_string().as_str(),
-                elapsed_ms = start.elapsed().as_millis() as u64,
-                "Astro-Up GUI initialized"
-            );
-            Ok(())
-        })
-        .on_window_event(|window, event| {
-            fn cancel_all_and_exit(app: &AppHandle) {
-                let state = app.state::<AppState>();
-                let keys: Vec<String> =
-                    state.operations.iter().map(|r| r.key().clone()).collect();
-                for key in keys {
-                    state.cancel_operation(&key);
-                }
-                tracing::info!("All operations cancelled, exiting");
-                state
-                    .quit_requested
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                app.exit(0);
-            }
-
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let app = window.app_handle();
-                let state = app.state::<AppState>();
-
-                // Read close behavior from config (FR-030, #652)
-                let minimize_to_tray = state
-                    .config
-                    .lock()
-                    .startup
-                    .minimize_to_tray_on_close;
-
-                // Prevent close — we'll handle it in all cases
-                api.prevent_close();
-
-                if state.has_active_operations() {
-                    let app_clone = app.clone();
-                    let window_clone = window.clone();
-                    let tray = minimize_to_tray;
-                    tauri::async_runtime::spawn(async move {
-                        if tray {
-                            // Minimize-to-tray ON: offer background or cancel
-                            let answer = app_clone
-                                .dialog()
-                                .message("Operations are still running. Cancel them and quit, or continue in the background?")
-                                .title("Active Operations")
-                                .buttons(MessageDialogButtons::OkCancelCustom(
-                                    "Continue in Background".into(),
-                                    "Cancel & Quit".into(),
-                                ))
-                                .blocking_show();
-
-                            if answer {
-                                let _ = window_clone.hide();
-                            } else {
-                                cancel_all_and_exit(&app_clone);
-                            }
-                        } else {
-                            // Minimize-to-tray OFF: confirm quit (no background option)
-                            let answer = app_clone
-                                .dialog()
-                                .message("Operations are still running. Cancel them and quit?")
-                                .title("Active Operations")
-                                .buttons(MessageDialogButtons::OkCancelCustom(
-                                    "Wait".into(),
-                                    "Cancel & Quit".into(),
-                                ))
-                                .blocking_show();
-
-                            if !answer {
-                                cancel_all_and_exit(&app_clone);
-                            }
-                            // "Wait" — do nothing, window stays open
-                        }
-                    });
-                } else if minimize_to_tray {
-                    // No active operations — minimize to tray
-                    let _ = window.hide();
-                } else {
-                    // No active operations, no tray — quit entirely
-                    state
-                        .quit_requested
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    app.exit(0);
-                }
-            }
-        })
+        .setup(setup_app)
+        .on_window_event(on_window_event)
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
