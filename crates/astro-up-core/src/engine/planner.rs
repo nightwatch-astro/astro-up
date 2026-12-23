@@ -365,21 +365,19 @@ impl UpdatePlanner {
             for skipped in &full_plan.skipped {
                 if skipped.reason == SkipReason::UpToDate
                     && requested_set.contains(&skipped.package_id)
+                    && let Some(entry) = entry_map.get(&skipped.package_id)
+                    && let Some(ref installed) = entry.installed_version
                 {
-                    if let Some(entry) = entry_map.get(&skipped.package_id) {
-                        if let Some(ref installed) = entry.installed_version {
-                            force_items.push(PlannedUpdate {
-                                package_id: entry.software.id.clone(),
-                                software: entry.software.clone(),
-                                current_version: installed.clone(),
-                                target_version: entry.catalog_version.clone(),
-                                version_entry: entry.version_entry.clone(),
-                                version_format: entry.version_format.clone(),
-                                has_backup_config: entry.software.backup.is_some(),
-                                dependencies: Vec::new(),
-                            });
-                        }
-                    }
+                    force_items.push(PlannedUpdate {
+                        package_id: entry.software.id.clone(),
+                        software: entry.software.clone(),
+                        current_version: installed.clone(),
+                        target_version: entry.catalog_version.clone(),
+                        version_entry: entry.version_entry.clone(),
+                        version_format: entry.version_format.clone(),
+                        has_backup_config: entry.software.backup.is_some(),
+                        dependencies: Vec::new(),
+                    });
                 }
             }
         }

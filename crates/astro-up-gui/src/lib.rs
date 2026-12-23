@@ -70,7 +70,7 @@ fn spawn_background_update_timer(app: &AppHandle) {
     let interval = if config.ui.auto_check_updates {
         config.ui.check_interval
     } else {
-        Duration::from_secs(24 * 60 * 60)
+        Duration::from_hours(24)
     };
 
     supervisor::spawn_supervised(app, "update_timer", move || {
@@ -115,18 +115,17 @@ fn spawn_backup_scheduler(app: &AppHandle) {
 
                 tracing::debug!(schedule = %policy.schedule, "Backup scheduler tick");
 
-                if policy.max_per_package > 0 {
-                    if let Ok(reader) = state.open_catalog_reader() {
-                        if let Ok(packages) = reader.list_all() {
-                            for pkg in &packages {
-                                if let Err(e) = state
-                                    .backup_service
-                                    .prune(pkg.id.as_ref(), policy.max_per_package as usize)
-                                    .await
-                                {
-                                    tracing::warn!(package = %pkg.id, error = %e, "Failed to prune backups");
-                                }
-                            }
+                if policy.max_per_package > 0
+                    && let Ok(reader) = state.open_catalog_reader()
+                    && let Ok(packages) = reader.list_all()
+                {
+                    for pkg in &packages {
+                        if let Err(e) = state
+                            .backup_service
+                            .prune(pkg.id.as_ref(), policy.max_per_package as usize)
+                            .await
+                        {
+                            tracing::warn!(package = %pkg.id, error = %e, "Failed to prune backups");
                         }
                     }
                 }
@@ -277,8 +276,7 @@ pub fn run() {
             ..astro_up_core::config::PathsConfig::default()
         };
         astro_up_core::config::load_config(&db_path, paths, log_dir.join("astro-up.log"), &[])
-            .map(|c| c.logging)
-            .unwrap_or_default()
+            .map_or_default(|c| c.logging)
     };
 
     // Prune old log files before creating new ones
@@ -412,11 +410,10 @@ pub fn run() {
                     if let Err(e) = autostart.enable() {
                         tracing::warn!("Failed to enable autostart: {e}");
                     }
-                } else if !want_autostart && is_enabled {
-                    if let Err(e) = autostart.disable() {
+                } else if !want_autostart && is_enabled
+                    && let Err(e) = autostart.disable() {
                         tracing::warn!("Failed to disable autostart: {e}");
                     }
-                }
                 tracing::debug!(
                     enabled = autostart.is_enabled().unwrap_or(false),
                     config = want_autostart,
@@ -428,15 +425,14 @@ pub fn run() {
             {
                 let state = app.state::<AppState>();
                 let start_minimized = state.config.lock().startup.start_minimized;
-                if start_minimized {
-                    if let Some(window) = app.get_webview_window("main") {
+                if start_minimized
+                    && let Some(window) = app.get_webview_window("main") {
                         if let Err(e) = window.hide() {
                             tracing::warn!("Failed to hide window on start_minimized: {e}");
                         } else {
                             tracing::info!("Window hidden on startup (start_minimized enabled)");
                         }
                     }
-                }
             }
 
             // Startup catalog sync — fetch if missing or stale

@@ -69,16 +69,15 @@ const MAX_CONFIG_DB_BYTES: u64 = 10 * 1024 * 1024;
 /// Open a ConfigStore, handling corruption by renaming the corrupt file and starting fresh.
 fn open_store(db_path: &Path) -> Result<ConfigStore, CoreError> {
     // Validate file size before opening to prevent OOM on corrupt/bloated databases
-    if db_path.exists() {
-        if let Ok(metadata) = std::fs::metadata(db_path) {
-            if metadata.len() > MAX_CONFIG_DB_BYTES {
-                return Err(CoreError::Validation(format!(
-                    "config database exceeds maximum size ({} bytes > {MAX_CONFIG_DB_BYTES} bytes): {}",
-                    metadata.len(),
-                    db_path.display()
-                )));
-            }
-        }
+    if db_path.exists()
+        && let Ok(metadata) = std::fs::metadata(db_path)
+        && metadata.len() > MAX_CONFIG_DB_BYTES
+    {
+        return Err(CoreError::Validation(format!(
+            "config database exceeds maximum size ({} bytes > {MAX_CONFIG_DB_BYTES} bytes): {}",
+            metadata.len(),
+            db_path.display()
+        )));
     }
 
     match rusqlite::Connection::open(db_path) {
@@ -372,13 +371,13 @@ pub fn check_survey_eligible(
     }
 
     // Dismissed within the last 30 days — snooze
-    if let Some(ref dismissed_str) = config.survey_dismissed_at {
-        if let Ok(dismissed) = DateTime::parse_from_rfc3339(dismissed_str) {
-            let days_since = (Utc::now() - dismissed.with_timezone(&Utc)).num_days();
-            if days_since <= 30 {
-                debug!(days_since, "survey snoozed, not eligible");
-                return Ok(false);
-            }
+    if let Some(ref dismissed_str) = config.survey_dismissed_at
+        && let Ok(dismissed) = DateTime::parse_from_rfc3339(dismissed_str)
+    {
+        let days_since = (Utc::now() - dismissed.with_timezone(&Utc)).num_days();
+        if days_since <= 30 {
+            debug!(days_since, "survey snoozed, not eligible");
+            return Ok(false);
         }
     }
 

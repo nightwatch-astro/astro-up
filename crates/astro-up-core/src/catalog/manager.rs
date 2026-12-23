@@ -46,18 +46,16 @@ impl CatalogManager {
         let has_local = self.catalog_path.exists();
 
         // Check TTL
-        if has_local {
-            if let Some(ref sc) = sidecar {
-                let age = Utc::now().signed_duration_since(sc.fetched_at);
-                if age < chrono::Duration::from_std(self.config.cache_ttl).unwrap_or_default() {
-                    tracing::debug!("catalog within TTL, using local");
-                    tracing::info!(
-                        duration_ms = start.elapsed().as_millis() as u64,
-                        result = "unchanged",
-                        "ensure_catalog complete"
-                    );
-                    return Ok(FetchResult::Unchanged);
-                }
+        if has_local && let Some(ref sc) = sidecar {
+            let age = Utc::now().signed_duration_since(sc.fetched_at);
+            if age < chrono::Duration::from_std(self.config.cache_ttl).unwrap_or_default() {
+                tracing::debug!("catalog within TTL, using local");
+                tracing::info!(
+                    duration_ms = start.elapsed().as_millis() as u64,
+                    result = "unchanged",
+                    "ensure_catalog complete"
+                );
+                return Ok(FetchResult::Unchanged);
             }
         }
 

@@ -74,16 +74,15 @@ impl BackupService {
     #[instrument(skip_all, fields(archive = %request.archive_path.display()))]
     pub async fn restore(&self, request: &RestoreRequest) -> Result<(), CoreError> {
         // FR-009: Warn on version mismatch
-        if let Some(current_version) = &request.current_version {
-            if let Ok(metadata) = archive::read_metadata(&request.archive_path).await {
-                if metadata.version != *current_version {
-                    warn!(
-                        backup_version = %metadata.version.raw,
-                        current_version = %current_version.raw,
-                        "restoring backup from a different version"
-                    );
-                }
-            }
+        if let Some(current_version) = &request.current_version
+            && let Ok(metadata) = archive::read_metadata(&request.archive_path).await
+            && metadata.version != *current_version
+        {
+            warn!(
+                backup_version = %metadata.version.raw,
+                current_version = %current_version.raw,
+                "restoring backup from a different version"
+            );
         }
 
         if let Err(e) = request.event_tx.send(Event::RestoreStarted {

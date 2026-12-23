@@ -218,7 +218,7 @@ async fn resume_restarts_when_server_file_is_newer() {
     // Create a .part file with old content, backdated
     let part_path = dir.path().join("newer.exe.part");
     tokio::fs::write(&part_path, b"old p").await.unwrap();
-    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(365 * 86400);
+    let past = std::time::SystemTime::now() - std::time::Duration::from_hours(8760);
     let file = std::fs::File::options()
         .write(true)
         .open(&part_path)

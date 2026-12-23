@@ -130,13 +130,12 @@ pub fn find_main_executable(dir: &Path) -> Option<std::path::PathBuf> {
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file() {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if ext.eq_ignore_ascii_case("exe") {
-                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                    exes.push((path, size));
-                }
-            }
+        if path.is_file()
+            && let Some(ext) = path.extension().and_then(|e| e.to_str())
+            && ext.eq_ignore_ascii_case("exe")
+        {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            exes.push((path, size));
         }
     }
 

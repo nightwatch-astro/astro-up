@@ -490,28 +490,28 @@ where
 
         // 5. Backup (if configured)
         let mut backup_path = None;
-        if planned.has_backup_config {
-            if let Some(ref backup_cfg) = planned.software.backup {
-                let backup_request = crate::backup::types::BackupRequest {
-                    package_id: pkg_id.to_string(),
-                    version: planned.current_version.clone(),
-                    config_paths: backup_cfg.config_paths.iter().map(PathBuf::from).collect(),
-                    event_tx: tokio::sync::broadcast::channel(16).0,
-                };
+        if planned.has_backup_config
+            && let Some(ref backup_cfg) = planned.software.backup
+        {
+            let backup_request = crate::backup::types::BackupRequest {
+                package_id: pkg_id.to_string(),
+                version: planned.current_version.clone(),
+                config_paths: backup_cfg.config_paths.iter().map(PathBuf::from).collect(),
+                event_tx: tokio::sync::broadcast::channel(16).0,
+            };
 
-                match self.backup.backup(&backup_request).await {
-                    Ok(metadata) => {
-                        // Use the first path as the backup location indicator
-                        if let Some(first) = metadata.paths.first() {
-                            backup_path = Some(first.clone());
-                        }
+            match self.backup.backup(&backup_request).await {
+                Ok(metadata) => {
+                    // Use the first path as the backup location indicator
+                    if let Some(first) = metadata.paths.first() {
+                        backup_path = Some(first.clone());
                     }
-                    Err(e) => {
-                        tracing::warn!(
-                            package = %pkg_id,
-                            "backup failed, proceeding with install: {e}"
-                        );
-                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        package = %pkg_id,
+                        "backup failed, proceeding with install: {e}"
+                    );
                 }
             }
         }
@@ -659,17 +659,15 @@ where
             final_status,
             super::history::OperationStatus::Success
                 | super::history::OperationStatus::RebootPending
-        ) {
-            if let Err(e) = self
-                .detector
-                .upsert_acknowledged(pkg_id.as_ref(), &planned.target_version)
-            {
-                tracing::warn!(
-                    package = %pkg_id,
-                    error = %e,
-                    "failed to record installation to ledger"
-                );
-            }
+        ) && let Err(e) = self
+            .detector
+            .upsert_acknowledged(pkg_id.as_ref(), &planned.target_version)
+        {
+            tracing::warn!(
+                package = %pkg_id,
+                error = %e,
+                "failed to record installation to ledger"
+            );
         }
 
         // 8. Emit PackageComplete

@@ -344,11 +344,11 @@ impl InstallerService {
         if let Ok(mut entries) = tokio::fs::read_dir(&search_dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {
                 let path = entry.path();
-                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    if ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("msi") {
-                        inner_installer = Some(path);
-                        break;
-                    }
+                if let Some(ext) = path.extension().and_then(|e| e.to_str())
+                    && (ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("msi"))
+                {
+                    inner_installer = Some(path);
+                    break;
                 }
             }
         }
@@ -445,10 +445,10 @@ impl InstallerService {
         let dest = self.resolve_install_dir(request);
 
         // Clean existing contents for in-place updates (FR-009)
-        if dest.exists() {
-            if let Err(e) = tokio::fs::remove_dir_all(&dest).await {
-                warn!(path = %dest.display(), error = %e, "failed to clean existing portable dir");
-            }
+        if dest.exists()
+            && let Err(e) = tokio::fs::remove_dir_all(&dest).await
+        {
+            warn!(path = %dest.display(), error = %e, "failed to clean existing portable dir");
         }
 
         tokio::fs::create_dir_all(&dest).await?;

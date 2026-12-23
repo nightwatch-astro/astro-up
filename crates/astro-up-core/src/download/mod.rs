@@ -100,23 +100,23 @@ impl DownloadManager {
             }
 
             // Use file modification time for If-Modified-Since
-            if let Ok(meta) = tokio::fs::metadata(&dest).await {
-                if let Ok(modified) = meta.modified() {
-                    let datetime: chrono::DateTime<chrono::Utc> = modified.into();
-                    req_builder = req_builder.header("If-Modified-Since", datetime.to_rfc2822());
-                }
+            if let Ok(meta) = tokio::fs::metadata(&dest).await
+                && let Ok(modified) = meta.modified()
+            {
+                let datetime: chrono::DateTime<chrono::Utc> = modified.into();
+                req_builder = req_builder.header("If-Modified-Since", datetime.to_rfc2822());
             }
 
-            if let Ok(resp) = req_builder.send().await {
-                if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
-                    let elapsed = download_start.elapsed();
-                    tracing::info!(
-                        duration_ms = elapsed.as_millis() as u64,
-                        cached = true,
-                        "download complete (cached)"
-                    );
-                    return Ok(DownloadResult::Cached { path: dest });
-                }
+            if let Ok(resp) = req_builder.send().await
+                && resp.status() == reqwest::StatusCode::NOT_MODIFIED
+            {
+                let elapsed = download_start.elapsed();
+                tracing::info!(
+                    duration_ms = elapsed.as_millis() as u64,
+                    cached = true,
+                    "download complete (cached)"
+                );
+                return Ok(DownloadResult::Cached { path: dest });
             }
         }
 
@@ -198,15 +198,16 @@ impl DownloadManager {
         let mut last_err = None;
         for attempt in 0..3 {
             // On retry, remove a stale target file that may block the rename
-            if attempt > 0 && dest.exists() {
-                if let Err(e) = tokio::fs::remove_file(&dest).await {
-                    tracing::warn!(
-                        attempt,
-                        path = %dest.display(),
-                        error = %e,
-                        "failed to remove stale target file before rename retry"
-                    );
-                }
+            if attempt > 0
+                && dest.exists()
+                && let Err(e) = tokio::fs::remove_file(&dest).await
+            {
+                tracing::warn!(
+                    attempt,
+                    path = %dest.display(),
+                    error = %e,
+                    "failed to remove stale target file before rename retry"
+                );
             }
 
             match tokio::fs::rename(&part, &dest).await {
@@ -239,10 +240,10 @@ impl DownloadManager {
         }
 
         // Store ETag for future conditional requests (FR-008)
-        if let Some(etag) = &result.etag {
-            if let Err(e) = tokio::fs::write(&etag_path, etag).await {
-                tracing::debug!(path = %etag_path.display(), error = %e, "failed to write ETag cache");
-            }
+        if let Some(etag) = &result.etag
+            && let Err(e) = tokio::fs::write(&etag_path, etag).await
+        {
+            tracing::debug!(path = %etag_path.display(), error = %e, "failed to write ETag cache");
         }
 
         if let Err(e) = self.event_tx.send(Event::DownloadComplete {

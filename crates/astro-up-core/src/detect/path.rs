@@ -54,10 +54,10 @@ impl PathResolver {
             let alt = template
                 .replace("{program_dir}", "{program_files_x86}")
                 .replace("{program_files}", "{program_files_x86}");
-            if let Some(expanded) = self.expand(&alt) {
-                if !candidates.contains(&expanded) {
-                    candidates.push(expanded);
-                }
+            if let Some(expanded) = self.expand(&alt)
+                && !candidates.contains(&expanded)
+            {
+                candidates.push(expanded);
             }
         }
 

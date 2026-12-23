@@ -278,11 +278,11 @@ impl LifecycleRunner {
         for entry in std::fs::read_dir(&versions_dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "json") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    let version = Version::parse(stem);
-                    versions.push((version, stem.to_string()));
-                }
+            if path.extension().is_some_and(|ext| ext == "json")
+                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            {
+                let version = Version::parse(stem);
+                versions.push((version, stem.to_string()));
             }
         }
 

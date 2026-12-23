@@ -280,17 +280,17 @@ fn try_list_software(
             }
 
             // Include install config from the catalog (method, scope, elevation, etc.)
-            if let Ok(Some(install)) = reader.install_config(&pkg.id) {
-                if let Ok(install_val) = serde_json::to_value(&install) {
-                    obj.insert("install".into(), install_val);
-                }
+            if let Ok(Some(install)) = reader.install_config(&pkg.id)
+                && let Ok(install_val) = serde_json::to_value(&install)
+            {
+                obj.insert("install".into(), install_val);
             }
 
             // Include backup config (config_paths for backup-eligible packages)
-            if let Ok(Some(backup)) = reader.backup_config(&pkg.id) {
-                if let Ok(backup_val) = serde_json::to_value(&backup) {
-                    obj.insert("backup".into(), backup_val);
-                }
+            if let Ok(Some(backup)) = reader.backup_config(&pkg.id)
+                && let Ok(backup_val) = serde_json::to_value(&backup)
+            {
+                obj.insert("backup".into(), backup_val);
             }
 
             val

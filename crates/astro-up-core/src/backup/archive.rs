@@ -174,7 +174,7 @@ fn create_archive_sync(
             files_processed += 1;
 
             // Emit progress every 10 files or on last file
-            if files_processed % 10 == 0 || files_processed == total_files {
+            if files_processed.is_multiple_of(10) || files_processed == total_files {
                 // Intentionally silent: progress event in file-processing loop
                 let _ = event_tx.send(Event::BackupProgress {
                     id: package_id.to_string(),
@@ -328,10 +328,10 @@ fn restore_sync(archive_path: &Path, path_filter: Option<&str>) -> Result<(), Co
         }
 
         // Apply path filter (component-based matching, not string prefix)
-        if let Some(filter) = path_filter {
-            if !Path::new(&name).starts_with(Path::new(filter)) {
-                continue;
-            }
+        if let Some(filter) = path_filter
+            && !Path::new(&name).starts_with(Path::new(filter))
+        {
+            continue;
         }
 
         // Reject symlinks (Unix symlink mode or zip-reported symlink)

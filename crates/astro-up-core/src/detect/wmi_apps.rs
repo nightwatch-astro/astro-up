@@ -119,18 +119,18 @@ pub fn match_package(
     wmi_programs: &[InstalledProgram],
 ) -> Option<MatchedProgram> {
     // 1. Exact program_id match
-    if let Some(pid) = program_id {
-        if let Some(prog) = wmi_programs.iter().find(|p| p.program_id == pid) {
-            debug!(
-                package = package_name,
-                program_id = pid,
-                "matched by program_id"
-            );
-            return Some(MatchedProgram {
-                program: prog.clone(),
-                strategy: MatchStrategy::ProgramId,
-            });
-        }
+    if let Some(pid) = program_id
+        && let Some(prog) = wmi_programs.iter().find(|p| p.program_id == pid)
+    {
+        debug!(
+            package = package_name,
+            program_id = pid,
+            "matched by program_id"
+        );
+        return Some(MatchedProgram {
+            program: prog.clone(),
+            strategy: MatchStrategy::ProgramId,
+        });
     }
 
     let name_lower = package_name.to_lowercase();
