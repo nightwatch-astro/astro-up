@@ -4,7 +4,7 @@
 //! SQLite catalog reader — resolve, search, filter, list, versions.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use chrono::DateTime;
 use rusqlite::{Connection, OpenFlags, params};
@@ -21,8 +21,6 @@ const SUPPORTED_SCHEMA: &str = "1";
 /// Read-only SQLite catalog reader.
 pub struct SqliteCatalogReader {
     conn: Connection,
-    #[allow(dead_code)]
-    path: PathBuf,
 }
 
 impl SqliteCatalogReader {
@@ -60,10 +58,7 @@ impl SqliteCatalogReader {
             "catalog opened"
         );
 
-        Ok(Self {
-            conn,
-            path: path.to_owned(),
-        })
+        Ok(Self { conn })
     }
 
     /// Read catalog metadata from the `meta` table.

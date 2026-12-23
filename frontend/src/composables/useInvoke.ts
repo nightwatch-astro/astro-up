@@ -41,14 +41,6 @@ export function useSoftwareList(filter: () => string) {
   });
 }
 
-export function useCatalogSearch(query: () => string) {
-  return useQuery({
-    queryKey: ["catalog-search", query],
-    queryFn: () => invoke<unknown[]>("search_catalog", { query: query() }),
-    enabled: () => query().length > 0,
-  });
-}
-
 export function useVersions(id: () => string) {
   return useQuery({
     queryKey: ["versions", id],
@@ -57,52 +49,10 @@ export function useVersions(id: () => string) {
   });
 }
 
-export function useUpdateCheck() {
-  return useQuery({
-    queryKey: ["updates"],
-    queryFn: () => invoke<unknown[]>("check_for_updates"),
-  });
-}
-
 export function useConfig() {
   return useQuery({
     queryKey: ["config"],
     queryFn: () => invoke<Record<string, unknown>>("get_config"),
-  });
-}
-
-// --- Backup queries (mock data until backend commands exist) ---
-
-export function useBackupList() {
-  return useQuery({
-    queryKey: ["backups"],
-    queryFn: async () => {
-      const { mockBackups } = await import("../mocks");
-      return mockBackups;
-    },
-    staleTime: 5 * 60 * 1000,
-  });
-}
-
-export function useBackupContents(archive: () => string | null) {
-  return useQuery({
-    queryKey: ["backup-contents", archive],
-    queryFn: async () => {
-      const { mockBackupContents } = await import("../mocks");
-      return mockBackupContents;
-    },
-    enabled: () => archive() !== null,
-  });
-}
-
-export function useBackupPreview(archive: () => string | null) {
-  return useQuery({
-    queryKey: ["backup-preview", archive],
-    queryFn: async () => {
-      const { mockRestorePreview } = await import("../mocks");
-      return mockRestorePreview;
-    },
-    enabled: () => archive() !== null,
   });
 }
 
@@ -174,20 +124,6 @@ export function useUpdateSoftware() {
   });
 }
 
-export function useUpdateAll() {
-  const queryClient = useQueryClient();
-  const onError = useMutationErrorHandler("Update all");
-  return useMutation({
-    mutationFn: () => { logMutation("update_all"); return invoke<OperationId>("update_all"); },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["software"] });
-      queryClient.invalidateQueries({ queryKey: ["updates"] });
-      queryClient.invalidateQueries({ queryKey: ["activity"] });
-    },
-    onError,
-  });
-}
-
 export function useScanInstalled() {
   const queryClient = useQueryClient();
   const onError = useMutationErrorHandler("Scan installed");
@@ -209,27 +145,11 @@ export function useLastScan() {
   });
 }
 
-export function useActivity(limit: number = 20) {
-  return useQuery({
-    queryKey: ["activity", limit],
-    queryFn: () => invoke<unknown[]>("get_activity", { limit }),
-  });
-}
-
 export function useCreateBackup() {
   const onError = useMutationErrorHandler("Create backup");
   return useMutation({
     mutationFn: (paths: string[]) =>
       invoke<OperationId>("create_backup", { paths }),
-    onError,
-  });
-}
-
-export function useRestoreBackup() {
-  const onError = useMutationErrorHandler("Restore backup");
-  return useMutation({
-    mutationFn: (params: { archive: string; filter?: string[] }) =>
-      invoke<OperationId>("restore_backup", params),
     onError,
   });
 }

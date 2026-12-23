@@ -167,7 +167,6 @@ pub fn find_file(filename: &str) -> Result<Option<String>, String> {
 }
 
 #[cfg(not(windows))]
-#[allow(dead_code)]
 pub fn find_file(_filename: &str) -> Result<Option<String>, String> {
     Err("Windows Search is only available on Windows".into())
 }

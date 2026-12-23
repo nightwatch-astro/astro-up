@@ -13,7 +13,7 @@ export type Category =
   | "Usb"
   | "Driver";
 
-export type SoftwareType =
+type SoftwareType =
   | "Application"
   | "Driver"
   | "Runtime"
@@ -48,18 +48,13 @@ export interface VersionEntry {
   pre_release: boolean;
 }
 
-export interface SearchResult {
-  package: PackageSummary;
-  rank: number;
-}
-
-export type DetectionResult =
+type DetectionResult =
   | { type: "Installed"; version: string; method: string; install_path?: string | null }
   | { type: "InstalledUnknownVersion"; method: string; install_path?: string | null }
   | { type: "NotInstalled" }
   | { type: "Unavailable"; reason: string };
 
-export interface BackupConfig {
+interface BackupConfig {
   config_paths: string[];
 }
 
@@ -78,7 +73,7 @@ export type InstallScope = "machine" | "user" | "either";
 
 export type InstallElevation = "required" | "prohibited" | "self";
 
-export interface InstallConfig {
+interface InstallConfig {
   method: InstallMethod;
   zip_wrapped: boolean;
   zip_inner_path?: string | null;
