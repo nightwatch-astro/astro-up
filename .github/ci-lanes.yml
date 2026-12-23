@@ -106,8 +106,11 @@ lanes:
   heavy:
     tier: heavy
 # The merge queue runs the full suite whatever the diff touches (a pull request runs the affected part).
+# It names the lanes instead of `all`: `all` would add the heavy lane, whose Windows legs repeat the
+# Windows clippy, unit and integration lanes on the same commit (and run the advisory MSRV check).
+# The heavy tier runs on dispatch, the ci:heavy label, a release PR and nightly.
 force:
-  merge_group: all
+  merge_group: [pr-title, lint, rust, frontend, windows-clippy, windows-unit, windows-integration]
   push: all
   schedule: all
   workflow_dispatch: all
