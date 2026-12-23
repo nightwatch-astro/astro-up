@@ -45,15 +45,15 @@ pub fn find_uninstall_command(package_id: &str) -> Option<String> {
                 continue;
             }
             // Prefer QuietUninstallString
-            if let Ok(quiet) = subkey.get_value::<String, _>("QuietUninstallString") {
-                if !quiet.is_empty() {
-                    return Some(quiet);
-                }
+            if let Ok(quiet) = subkey.get_value::<String, _>("QuietUninstallString")
+                && !quiet.is_empty()
+            {
+                return Some(quiet);
             }
-            if let Ok(uninstall) = subkey.get_value::<String, _>("UninstallString") {
-                if !uninstall.is_empty() {
-                    return Some(uninstall);
-                }
+            if let Ok(uninstall) = subkey.get_value::<String, _>("UninstallString")
+                && !uninstall.is_empty()
+            {
+                return Some(uninstall);
             }
         }
     }

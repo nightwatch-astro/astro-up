@@ -320,10 +320,10 @@ impl DiscoveryScanner {
         for token in ["{program_files}", "{program_files_x86}"] {
             for dir_name in [name.as_str(), slug.as_str()] {
                 let template = format!("{token}\\{dir_name}");
-                if let Some(expanded) = self.resolver.expand(&template) {
-                    if std::path::Path::new(&expanded).is_dir() {
-                        search_dirs.push(expanded);
-                    }
+                if let Some(expanded) = self.resolver.expand(&template)
+                    && std::path::Path::new(&expanded).is_dir()
+                {
+                    search_dirs.push(expanded);
                 }
             }
         }
