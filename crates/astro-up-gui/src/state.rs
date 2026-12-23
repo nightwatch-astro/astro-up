@@ -40,9 +40,6 @@ impl OperationId {
 pub struct AppState {
     /// Active operation cancellation tokens, keyed by `OperationId`.
     pub operations: DashMap<String, CancellationToken>,
-    /// Application data directory (used by detect/engine when wired).
-    #[allow(dead_code)]
-    pub data_dir: PathBuf,
     /// Application configuration.
     pub config: Mutex<AppConfig>,
     /// `SQLite` database path for config store.
@@ -81,7 +78,6 @@ impl AppState {
 
         Ok(Self {
             operations: DashMap::new(),
-            data_dir: data_dir.to_path_buf(),
             config: Mutex::new(app_config),
             db_path,
             catalog_manager,

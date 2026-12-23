@@ -100,7 +100,6 @@ tracing = "0.1"
 astro-up-core = { path = "crates/astro-up-core" }
 proptest = "1"
 insta = { version = "1", features = ["json", "toml", "redactions"] }
-pretty_assertions = "1"
 rstest = "0.26"
 
 # Dev builds keep line tables for backtraces and drop full debuginfo, and

@@ -63,17 +63,6 @@ export interface OperationId {
   id: string;
 }
 
-export interface CoreError {
-  message: string;
-  code: string;
-}
-
-export interface UpdateAvailable {
-  id: string;
-  current_version: string;
-  latest_version: string;
-}
-
 export interface ErrorLogEntry {
   timestamp: Date;
   severity: "error" | "warning";

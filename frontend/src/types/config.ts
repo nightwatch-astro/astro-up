@@ -13,7 +13,7 @@ export interface AppConfig {
   logging: LogConfig;
 }
 
-export type ScanInterval = "manual" | "on_startup" | "hourly" | "daily" | "weekly";
+type ScanInterval = "manual" | "on_startup" | "hourly" | "daily" | "weekly";
 
 export interface UiConfig {
   theme: "dark" | "light" | "system";
@@ -72,7 +72,7 @@ export interface PathsConfig {
   purge_installers_after_days: number;
 }
 
-export interface UpdateConfig {
+interface UpdateConfig {
   auto_check: boolean;
   check_interval: string;
 }

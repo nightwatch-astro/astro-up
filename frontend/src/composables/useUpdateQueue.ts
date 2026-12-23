@@ -7,9 +7,9 @@ import { useQueryClient } from "@tanstack/vue-query";
 import { logger } from "../utils/logger";
 import type { OperationId } from "../types/commands";
 
-export type QueueItemStatus = "pending" | "running" | "complete" | "failed" | "cancelled";
+type QueueItemStatus = "pending" | "running" | "complete" | "failed" | "cancelled";
 
-export interface QueueItem {
+interface QueueItem {
   packageId: string;
   packageName: string;
   status: QueueItemStatus;

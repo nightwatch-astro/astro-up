@@ -4,14 +4,10 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use chrono::{DateTime, Utc};
-
 use crate::detect::DetectionResult;
 
 struct CacheEntry {
     result: DetectionResult,
-    #[allow(dead_code)] // retained for future TTL support
-    scanned_at: DateTime<Utc>,
 }
 
 /// In-memory detection cache with event-driven invalidation.
@@ -40,13 +36,7 @@ impl DetectionCache {
     /// Insert or update a cached detection result.
     pub fn insert(&self, package_id: String, result: DetectionResult) {
         if let Ok(mut entries) = self.entries.write() {
-            entries.insert(
-                package_id,
-                CacheEntry {
-                    result,
-                    scanned_at: Utc::now(),
-                },
-            );
+            entries.insert(package_id, CacheEntry { result });
         }
     }
 
