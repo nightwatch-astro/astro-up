@@ -169,16 +169,16 @@ async fn show_outdated(state: &CliState, mode: &OutputMode) -> Result<()> {
     let mut outdated = Vec::new();
     for entry in &entries {
         let pkg_id: Result<PackageId, _> = entry.package_id.parse();
-        if let Ok(id) = pkg_id {
-            if let Ok(Some(latest)) = reader.latest_version(&id) {
-                let latest_ver = astro_up_core::types::Version::parse(&latest.version);
-                if latest_ver > entry.version {
-                    outdated.push(Row {
-                        id: entry.package_id.clone(),
-                        installed: entry.version.to_string(),
-                        latest: latest.version,
-                    });
-                }
+        if let Ok(id) = pkg_id
+            && let Ok(Some(latest)) = reader.latest_version(&id)
+        {
+            let latest_ver = astro_up_core::types::Version::parse(&latest.version);
+            if latest_ver > entry.version {
+                outdated.push(Row {
+                    id: entry.package_id.clone(),
+                    installed: entry.version.to_string(),
+                    latest: latest.version,
+                });
             }
         }
     }

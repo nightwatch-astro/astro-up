@@ -58,10 +58,10 @@ pub async fn detect(
     }
 
     // 3. Ledger path fallback
-    if let Some(lp) = ledger_path {
-        if !candidates.iter().any(|c| c == lp) {
-            candidates.push(lp.to_string());
-        }
+    if let Some(lp) = ledger_path
+        && !candidates.iter().any(|c| c == lp)
+    {
+        candidates.push(lp.to_string());
     }
 
     if candidates.is_empty() {
@@ -136,10 +136,10 @@ fn read_pe_version(path: &str, version_regex: Option<&str>) -> DetectionResult {
         let version_str = format!("{}.{}.{}", v.Major, v.Minor, v.Patch);
         // If the PE version looks like a placeholder (1.0.0, 0.0.0), try
         // the binary regex before accepting it.
-        if is_placeholder_version(v.Major, v.Minor, v.Patch) {
-            if let Some(result) = search_binary_for_version(path, &data, version_regex) {
-                return result;
-            }
+        if is_placeholder_version(v.Major, v.Minor, v.Patch)
+            && let Some(result) = search_binary_for_version(path, &data, version_regex)
+        {
+            return result;
         }
         return DetectionResult::Installed {
             version: Version::parse(&version_str),
@@ -150,16 +150,16 @@ fn read_pe_version(path: &str, version_regex: Option<&str>) -> DetectionResult {
 
     // Fall back to string "FileVersion" if fixed info is absent
     let translations = version_info.translation();
-    if let Some(&lang) = translations.first() {
-        if let Some(file_version) = version_info.value(lang, "FileVersion") {
-            let trimmed = file_version.trim_end_matches('\0').trim();
-            if !trimmed.is_empty() {
-                return DetectionResult::Installed {
-                    version: Version::parse(trimmed),
-                    method: DetectionMethod::PeFile,
-                    install_path: Some(path.to_string()),
-                };
-            }
+    if let Some(&lang) = translations.first()
+        && let Some(file_version) = version_info.value(lang, "FileVersion")
+    {
+        let trimmed = file_version.trim_end_matches('\0').trim();
+        if !trimmed.is_empty() {
+            return DetectionResult::Installed {
+                version: Version::parse(trimmed),
+                method: DetectionMethod::PeFile,
+                install_path: Some(path.to_string()),
+            };
         }
     }
 

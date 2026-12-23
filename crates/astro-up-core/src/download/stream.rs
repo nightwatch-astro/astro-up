@@ -165,13 +165,13 @@ pub(crate) async fn stream_download(
     // Disk space check (FR-017): require 2x file size, skip if unknown
     if let Some(content_length) = response.content_length() {
         let required = content_length * 2;
-        if let Some(available) = available_disk_space(part_path) {
-            if available < required {
-                return Err(CoreError::DiskSpaceInsufficient {
-                    required,
-                    available,
-                });
-            }
+        if let Some(available) = available_disk_space(part_path)
+            && available < required
+        {
+            return Err(CoreError::DiskSpaceInsufficient {
+                required,
+                available,
+            });
         }
     }
 

@@ -92,14 +92,14 @@ async fn detect_windows(config: &DetectionConfig) -> DetectionResult {
     match result {
         Ok(Ok(drivers)) => {
             if let Some(driver) = drivers.first() {
-                if let Some(ref ver) = driver.DriverVersion {
-                    if !ver.trim().is_empty() {
-                        return DetectionResult::Installed {
-                            version: Version::parse(ver.trim()),
-                            method: DetectionMethod::Wmi,
-                            install_path: None,
-                        };
-                    }
+                if let Some(ref ver) = driver.DriverVersion
+                    && !ver.trim().is_empty()
+                {
+                    return DetectionResult::Installed {
+                        version: Version::parse(ver.trim()),
+                        method: DetectionMethod::Wmi,
+                        install_path: None,
+                    };
                 }
                 DetectionResult::InstalledUnknownVersion {
                     method: DetectionMethod::Wmi,

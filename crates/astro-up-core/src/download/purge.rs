@@ -41,24 +41,22 @@ pub(crate) async fn purge(
         }
 
         let meta = entry.metadata().await?;
-        if let Ok(modified) = meta.modified() {
-            if let Ok(age) = now.duration_since(modified) {
-                if age > max_age {
-                    let size = meta.len();
-                    tokio::fs::remove_file(&path).await?;
+        if let Ok(modified) = meta.modified()
+            && let Ok(age) = now.duration_since(modified)
+            && age > max_age
+        {
+            let size = meta.len();
+            tokio::fs::remove_file(&path).await?;
 
-                    // Also remove companion .etag file so the downloader
-                    // won't send a stale If-None-Match on the next run.
-                    if let Some(name) = path.file_name() {
-                        let etag_path =
-                            path.with_file_name(format!("{}.etag", name.to_string_lossy()));
-                        let _ = tokio::fs::remove_file(&etag_path).await;
-                    }
-
-                    files_deleted += 1;
-                    bytes_reclaimed += size;
-                }
+            // Also remove companion .etag file so the downloader
+            // won't send a stale If-None-Match on the next run.
+            if let Some(name) = path.file_name() {
+                let etag_path = path.with_file_name(format!("{}.etag", name.to_string_lossy()));
+                let _ = tokio::fs::remove_file(&etag_path).await;
             }
+
+            files_deleted += 1;
+            bytes_reclaimed += size;
         }
     }
 

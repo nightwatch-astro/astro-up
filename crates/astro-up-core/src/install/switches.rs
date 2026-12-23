@@ -107,10 +107,10 @@ pub fn build_args(
             if silent {
                 args.extend(resolve_switches(config));
             }
-            if let Some(dir) = install_dir {
-                if let Some(switch) = install_dir_switch(&config.method, dir) {
-                    args.push(switch);
-                }
+            if let Some(dir) = install_dir
+                && let Some(switch) = install_dir_switch(&config.method, dir)
+            {
+                args.push(switch);
             }
             if let Some(switch) = scope_switch(&config.method, config.scope.as_ref(), config_scope)
             {
@@ -123,10 +123,10 @@ pub fn build_args(
             if silent {
                 args.extend(resolve_switches(config));
             }
-            if let Some(dir) = install_dir {
-                if let Some(switch) = install_dir_switch(&config.method, dir) {
-                    args.push(switch);
-                }
+            if let Some(dir) = install_dir
+                && let Some(switch) = install_dir_switch(&config.method, dir)
+            {
+                args.push(switch);
             }
             if let Some(switch) = scope_switch(&config.method, config.scope.as_ref(), config_scope)
             {

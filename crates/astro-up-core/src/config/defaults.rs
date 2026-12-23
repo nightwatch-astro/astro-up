@@ -20,7 +20,7 @@ impl Default for UiConfig {
             default_install_scope: InstallScope::default(),
             default_install_method: InstallMethod::default(),
             auto_check_updates: true,
-            check_interval: Duration::from_secs(86400), // 24h
+            check_interval: Duration::from_hours(24), // 24h
             auto_notify_updates: true,
             survey_threshold: 3,
             survey_dismissed_at: None,
@@ -60,7 +60,7 @@ impl Default for CatalogConfig {
     fn default() -> Self {
         Self {
             url: "https://github.com/nightwatch-astro/astro-up-manifests/releases/download/catalog/latest/catalog.db".into(),
-            cache_ttl: Duration::from_secs(86400), // 24h
+            cache_ttl: Duration::from_hours(24), // 24h
         }
     }
 }
@@ -94,7 +94,7 @@ impl Default for UpdateConfig {
     fn default() -> Self {
         Self {
             auto_check: true,
-            check_interval: Duration::from_secs(86400), // 24h
+            check_interval: Duration::from_hours(24), // 24h
         }
     }
 }

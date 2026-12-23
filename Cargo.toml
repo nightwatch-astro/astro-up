@@ -5,6 +5,7 @@ publish = false
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 
 [workspace]
 resolver = "2"
@@ -15,7 +16,7 @@ version = "0.1.12"
 edition = "2024"
 license = "AGPL-3.0-only"
 repository = "https://github.com/nightwatch-astro/astro-up"
-rust-version = "1.85"
+rust-version = "1.100"
 
 [workspace.lints.clippy]
 # Lint groups (priority -1 so individual overrides win)

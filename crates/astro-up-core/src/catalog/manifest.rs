@@ -60,10 +60,11 @@ impl ManifestReader {
                 let has_install = content.contains("[install]");
                 let has_detection = content.contains("[detection]");
 
-                if has_install && !has_detection {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        missing.push(stem.to_string());
-                    }
+                if has_install
+                    && !has_detection
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                {
+                    missing.push(stem.to_string());
                 }
             }
         }

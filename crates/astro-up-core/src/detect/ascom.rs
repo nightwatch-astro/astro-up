@@ -39,18 +39,16 @@ fn detect_windows(config: &DetectionConfig) -> DetectionResult {
         return DetectionResult::NotInstalled;
     };
 
-    if let Ok(version_str) = platform_key.get_value::<String, _>("PlatformVersion") {
-        if let Some(major) = version_str
+    if let Ok(version_str) = platform_key.get_value::<String, _>("PlatformVersion")
+        && let Some(major) = version_str
             .split('.')
             .next()
             .and_then(|s| s.parse::<u32>().ok())
-        {
-            if major < 7 {
-                return DetectionResult::Unavailable {
-                    reason: format!("ASCOM Platform {version_str} < 7 (unsupported)"),
-                };
-            }
-        }
+        && major < 7
+    {
+        return DetectionResult::Unavailable {
+            reason: format!("ASCOM Platform {version_str} < 7 (unsupported)"),
+        };
     }
 
     // Look for the specific driver via registry_key (e.g., "Camera Drivers/ASCOM.Simulator.Camera")
@@ -62,14 +60,14 @@ fn detect_windows(config: &DetectionConfig) -> DetectionResult {
     match hklm.open_subkey(&driver_path) {
         Ok(subkey) => {
             // Try to read a version value
-            if let Ok(ver) = subkey.get_value::<String, _>("Version") {
-                if !ver.trim().is_empty() {
-                    return DetectionResult::Installed {
-                        version: Version::parse(ver.trim()),
-                        method: DetectionMethod::AscomProfile,
-                        install_path: None,
-                    };
-                }
+            if let Ok(ver) = subkey.get_value::<String, _>("Version")
+                && !ver.trim().is_empty()
+            {
+                return DetectionResult::Installed {
+                    version: Version::parse(ver.trim()),
+                    method: DetectionMethod::AscomProfile,
+                    install_path: None,
+                };
             }
             DetectionResult::InstalledUnknownVersion {
                 method: DetectionMethod::AscomProfile,
