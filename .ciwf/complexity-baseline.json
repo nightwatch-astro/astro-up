@@ -1,0 +1,30 @@
+{
+  "limit": 15,
+  "functions": {
+    "crates/astro-up-cli/src/commands/install.rs::handle_install": 27,
+    "crates/astro-up-cli/src/commands/update.rs::handle_update": 22,
+    "crates/astro-up-core/src/backup/archive.rs::create_archive_sync": 23,
+    "crates/astro-up-core/src/backup/archive.rs::restore_sync": 20,
+    "crates/astro-up-core/src/backup/preview.rs::restore_preview_sync": 19,
+    "crates/astro-up-core/src/detect/discovery.rs::probe_pe_files": 22,
+    "crates/astro-up-core/src/detect/discovery.rs::probe_registry": 23,
+    "crates/astro-up-core/src/detect/pe.rs::detect": 16,
+    "crates/astro-up-core/src/detect/registry.rs::detect_windows": 17,
+    "crates/astro-up-core/src/detect/scanner.rs::sync_ledger": 17,
+    "crates/astro-up-core/src/engine/planner.rs::plan_all": 19,
+    "crates/astro-up-core/src/engine/planner.rs::plan_specific": 23,
+    "crates/astro-up-core/src/engine/version_cmp.rs::check_format_compatibility": 17,
+    "crates/astro-up-core/src/install/mod.rs::handle_exe_install": 18,
+    "crates/astro-up-core/src/install/process.rs::spawn_with_job_object": 22,
+    "crates/astro-up-core/src/install/uninstall.rs::find_uninstall_command": 16,
+    "crates/astro-up-core/src/install/uninstall.rs::shell_words_split": 18,
+    "crates/astro-up-core/src/lifecycle.rs::run": 21,
+    "crates/astro-up-gui/src/lib.rs::run": 35
+  },
+  "grown": [
+    {
+      "reason": "first baseline",
+      "count": 19
+    }
+  ]
+}
