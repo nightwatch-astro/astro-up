@@ -8,11 +8,11 @@ version: '3.55'
 # system dependencies; CI runs ci-lint-rust instead.
 includes:
   ci:
-    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/ci.yml?ref=v3.4.0
+    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/ci.yml?ref=v3.5.0
     flatten: true
     excludes: [setup, test, check, lint, ci]
   rust:
-    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/rust.yml?ref=v3.4.0
+    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/rust.yml?ref=v3.5.0
     flatten: true
 
 tasks:
