@@ -38,3 +38,7 @@ tracing.workspace = true
 tracing-appender = "0.2.4"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["tray-icon", "test"] }
+tempfile = "3"

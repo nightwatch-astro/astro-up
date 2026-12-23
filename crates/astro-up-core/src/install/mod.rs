@@ -232,20 +232,60 @@ impl InstallerService {
 
         let outcome = interpret_exit_code(exit_code, config);
 
-        // Reactive elevation: the installer returned exit code 740 at
-        // runtime even though the manifest didn't declare elevation.
-        // Retry with elevated spawn instead of re-executing the app.
-        #[cfg(windows)]
-        if matches!(outcome, ExitCodeOutcome::ElevationRequired) {
-            info!("reactive elevation (exit code 740), retrying installer with elevation");
-            let retry_code = if matches!(config.method, InstallMethod::Burn) {
-                elevation::spawn_elevated_with_job(&exe, &args, request.timeout).await?
-            } else {
-                elevation::spawn_elevated(&exe, &args, request.timeout).await?
-            };
-            return outcome_to_result(interpret_exit_code(retry_code, config));
+        match outcome {
+            ExitCodeOutcome::Success => Ok(InstallResult::Success { path: None }),
+            ExitCodeOutcome::SuccessRebootRequired => {
+                Ok(InstallResult::SuccessRebootRequired { path: None })
+            }
+            ExitCodeOutcome::ElevationRequired => {
+                // Reactive elevation: the installer returned exit code 740 at
+                // runtime even though the manifest didn't declare elevation.
+                // Retry with elevated spawn instead of re-executing the app.
+                #[cfg(windows)]
+                {
+                    info!("reactive elevation (exit code 740), retrying installer with elevation");
+                    let retry_code = if matches!(config.method, InstallMethod::Burn) {
+                        elevation::spawn_elevated_with_job(&exe, &args, request.timeout).await?
+                    } else {
+                        elevation::spawn_elevated(&exe, &args, request.timeout).await?
+                    };
+                    let retry_outcome = interpret_exit_code(retry_code, config);
+                    match retry_outcome {
+                        ExitCodeOutcome::Success => Ok(InstallResult::Success { path: None }),
+                        ExitCodeOutcome::SuccessRebootRequired => {
+                            Ok(InstallResult::SuccessRebootRequired { path: None })
+                        }
+                        ExitCodeOutcome::ElevationRequired => Err(CoreError::ElevationRequired),
+                        ExitCodeOutcome::Failed { code, semantic } => {
+                            if let Some(known) = semantic {
+                                Err(CoreError::InstallerFailed {
+                                    exit_code: code,
+                                    response: known,
+                                })
+                            } else {
+                                Err(CoreError::Io(std::io::Error::other(format!(
+                                    "installer failed with exit code {code}"
+                                ))))
+                            }
+                        }
+                    }
+                }
+                #[cfg(not(windows))]
+                Err(CoreError::ElevationRequired)
+            }
+            ExitCodeOutcome::Failed { code, semantic } => {
+                if let Some(known) = semantic {
+                    Err(CoreError::InstallerFailed {
+                        exit_code: code,
+                        response: known,
+                    })
+                } else {
+                    Err(CoreError::Io(std::io::Error::other(format!(
+                        "installer failed with exit code {code}"
+                    ))))
+                }
+            }
         }
-        outcome_to_result(outcome)
     }
 
     fn resolve_install_dir(&self, request: &InstallRequest) -> PathBuf {
@@ -543,5 +583,41 @@ fn emit_completion_event(request: &InstallRequest, result: &Result<InstallResult
                 debug!("failed to send InstallFailed event: {send_err}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::types::KnownExitCode;
+
+    #[test]
+    fn outcome_to_result_maps_every_outcome() {
+        assert!(matches!(
+            outcome_to_result(ExitCodeOutcome::Success),
+            Ok(InstallResult::Success { path: None })
+        ));
+        assert!(matches!(
+            outcome_to_result(ExitCodeOutcome::SuccessRebootRequired),
+            Ok(InstallResult::SuccessRebootRequired { path: None })
+        ));
+        assert!(matches!(
+            outcome_to_result(ExitCodeOutcome::ElevationRequired),
+            Err(CoreError::ElevationRequired)
+        ));
+        assert!(matches!(
+            outcome_to_result(ExitCodeOutcome::Failed {
+                code: 5,
+                semantic: Some(KnownExitCode::PackageInUse),
+            }),
+            Err(CoreError::InstallerFailed { exit_code: 5, .. })
+        ));
+        let unknown = outcome_to_result(ExitCodeOutcome::Failed {
+            code: 7,
+            semantic: None,
+        })
+        .unwrap_err();
+        assert_eq!(unknown.to_string(), "installer failed with exit code 7");
     }
 }

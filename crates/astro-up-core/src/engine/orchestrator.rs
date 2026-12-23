@@ -154,7 +154,61 @@ pub type AssetSelector =
 struct PackageRun<'a> {
     planned: &'a crate::engine::planner::PlannedUpdate,
     on_event: &'a EventCallback,
+    preflight: &'a Preflight,
     start: std::time::Instant,
+}
+
+/// Best-effort disk space check. Returns `Err` with a message if the check
+/// itself fails (not if space is insufficient — that returns `CoreError`).
+fn check_disk_space(_url: &str) -> Result<(), String> {
+    use sysinfo::Disks;
+
+    let disks = Disks::new_with_refreshed_list();
+    // Find the disk mounted at the system temp dir (download destination)
+    let temp = std::env::temp_dir();
+    let mut best_match: Option<&sysinfo::Disk> = None;
+    let mut best_len = 0;
+
+    for disk in disks.list() {
+        let mount = disk.mount_point();
+        if temp.starts_with(mount) {
+            let len = mount.as_os_str().len();
+            if len > best_len {
+                best_len = len;
+                best_match = Some(disk);
+            }
+        }
+    }
+
+    if let Some(disk) = best_match {
+        let available = disk.available_space();
+        // Require at least 100 MB free (conservative minimum)
+        const MIN_FREE: u64 = 100 * 1024 * 1024;
+        if available < MIN_FREE {
+            return Err(format!(
+                "insufficient disk space: {available} bytes available, need at least {MIN_FREE}"
+            ));
+        }
+    } else {
+        return Err("could not determine disk for temp directory".into());
+    }
+
+    Ok(())
+}
+
+/// The system checks that run before a download: a blocking process and free disk space.
+/// Tests substitute deterministic results, because the real checks scan the process table
+/// and the disks.
+struct Preflight {
+    process_running: fn(&str) -> Option<super::process::ProcessInfo>,
+    disk_space: fn(&str) -> Result<(), String>,
+}
+
+impl Preflight {
+    const SYSTEM: Self = Self {
+        process_running: super::process::check_process_running,
+        disk_space: check_disk_space,
+    };
 }
 
 impl PackageRun<'_> {
@@ -222,7 +276,7 @@ impl PackageRun<'_> {
             })
             .unwrap_or_else(|| format!("{}.exe", planned.software.name));
 
-        let Some(info) = super::process::check_process_running(&process_name) else {
+        let Some(info) = (self.preflight.process_running)(&process_name) else {
             return Ok(());
         };
         (self.on_event)(Event::ProcessBlocking {
@@ -415,9 +469,35 @@ where
         install_scope: &crate::config::InstallScope,
         portable_apps_dir: &Option<std::path::PathBuf>,
     ) -> PackageResult {
+        self.execute_single_with(
+            &Preflight::SYSTEM,
+            planned,
+            on_event,
+            asset_selector,
+            cancel,
+            quiet,
+            install_scope,
+            portable_apps_dir,
+        )
+        .await
+    }
+
+    /// [`Self::execute_single`] with the preflight checks supplied by the caller.
+    async fn execute_single_with(
+        &self,
+        preflight: &Preflight,
+        planned: &crate::engine::planner::PlannedUpdate,
+        on_event: &EventCallback,
+        asset_selector: &Option<AssetSelector>,
+        cancel: &CancellationToken,
+        quiet: bool,
+        install_scope: &crate::config::InstallScope,
+        portable_apps_dir: &Option<std::path::PathBuf>,
+    ) -> PackageResult {
         let run = PackageRun {
             planned,
             on_event,
+            preflight,
             start: std::time::Instant::now(),
         };
 
@@ -466,7 +546,7 @@ where
         run.check_cancel(cancel)?;
 
         // 3. Check disk space (FR-011) — abort if insufficient
-        if let Err(e) = Self::check_disk_space(&planned.version_entry.url) {
+        if let Err(e) = (run.preflight.disk_space)(&planned.version_entry.url) {
             return Err(run.fail(format!("disk space check: {e}"), None));
         }
         run.check_cancel(cancel)?;
@@ -688,44 +768,6 @@ where
         if let Err(e) = super::history::record_operation(&conn, &record) {
             tracing::warn!(package = %result.package_id, "failed to record operation history: {e}");
         }
-    }
-
-    /// Best-effort disk space check. Returns `Err` with a message if the check
-    /// itself fails (not if space is insufficient — that returns `CoreError`).
-    fn check_disk_space(_url: &str) -> Result<(), String> {
-        use sysinfo::Disks;
-
-        let disks = Disks::new_with_refreshed_list();
-        // Find the disk mounted at the system temp dir (download destination)
-        let temp = std::env::temp_dir();
-        let mut best_match: Option<&sysinfo::Disk> = None;
-        let mut best_len = 0;
-
-        for disk in disks.list() {
-            let mount = disk.mount_point();
-            if temp.starts_with(mount) {
-                let len = mount.as_os_str().len();
-                if len > best_len {
-                    best_len = len;
-                    best_match = Some(disk);
-                }
-            }
-        }
-
-        if let Some(disk) = best_match {
-            let available = disk.available_space();
-            // Require at least 100 MB free (conservative minimum)
-            const MIN_FREE: u64 = 100 * 1024 * 1024;
-            if available < MIN_FREE {
-                return Err(format!(
-                    "insufficient disk space: {available} bytes available, need at least {MIN_FREE}"
-                ));
-            }
-        } else {
-            return Err("could not determine disk for temp directory".into());
-        }
-
-        Ok(())
     }
 
     /// Derive a reasonable filename for the downloaded installer.
@@ -1615,7 +1657,35 @@ mod tests {
     }
 
     /// Run `execute_single` on `planned` and return the result with every emitted event.
+    /// Preflight checks that find no blocking process and enough disk space, without touching
+    /// the system.
+    const PREFLIGHT_PASS: Preflight = Preflight {
+        process_running: |_| None,
+        disk_space: |_| Ok(()),
+    };
+
     async fn run_single<D, I>(
+        downloader: D,
+        installer: I,
+        planned: &crate::engine::planner::PlannedUpdate,
+        asset_selector: Option<AssetSelector>,
+    ) -> (PackageResult, Vec<Event>)
+    where
+        D: crate::traits::Downloader + Send + Sync,
+        I: crate::traits::Installer + Send + Sync,
+    {
+        run_single_with(
+            &PREFLIGHT_PASS,
+            downloader,
+            installer,
+            planned,
+            asset_selector,
+        )
+        .await
+    }
+
+    async fn run_single_with<D, I>(
+        preflight: &Preflight,
         downloader: D,
         installer: I,
         planned: &crate::engine::planner::PlannedUpdate,
@@ -1646,7 +1716,8 @@ mod tests {
         });
 
         let result = orch
-            .execute_single(
+            .execute_single_with(
+                preflight,
                 planned,
                 &on_event,
                 &asset_selector,
@@ -1757,8 +1828,8 @@ mod tests {
         assert!(urls.lock().unwrap().is_empty(), "nothing is downloaded");
     }
 
-    #[tokio::test]
-    async fn execute_single_picks_download_url_from_assets() {
+    #[test]
+    fn resolve_download_url_picks_from_assets() {
         // (assets, selector choice, expected URL)
         let single = vec![two_assets().remove(1)];
         let cases: Vec<(Vec<_>, Option<Option<usize>>, &str)> = vec![
@@ -1770,19 +1841,94 @@ mod tests {
         for (assets, choice, expected) in cases {
             let mut planned = test_planned_update("nina-app");
             planned.version_entry.assets = assets;
-            let urls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let on_event: EventCallback = Box::new(|_| {});
+            let run = PackageRun {
+                planned: &planned,
+                on_event: &on_event,
+                preflight: &PREFLIGHT_PASS,
+                start: std::time::Instant::now(),
+            };
             let selector: Option<AssetSelector> =
                 choice.map(|c| Box::new(move |_: &str, _: &[_]| c) as AssetSelector);
-            let (result, _) = run_single(
-                RecordingDownloader { urls: urls.clone() },
-                SuccessInstaller,
-                &planned,
-                selector,
-            )
-            .await;
-            assert_eq!(result.status, OperationStatus::Success);
-            assert_eq!(*urls.lock().unwrap(), vec![expected.to_string()]);
+            assert_eq!(run.resolve_download_url(&selector).unwrap(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn execute_single_downloads_the_selected_asset() {
+        let mut planned = test_planned_update("nina-app");
+        planned.version_entry.assets = two_assets();
+        let urls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let selector: AssetSelector = Box::new(|_, _| Some(1));
+        let (result, _) = run_single(
+            RecordingDownloader { urls: urls.clone() },
+            SuccessInstaller,
+            &planned,
+            Some(selector),
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Success);
+        assert_eq!(*urls.lock().unwrap(), vec!["https://example.com/b.exe"]);
+    }
+
+    #[tokio::test]
+    async fn execute_single_blocked_by_running_process_fails_before_download() {
+        let planned = test_planned_update("nina-app");
+        let preflight = Preflight {
+            process_running: |name| {
+                assert_eq!(name, "nina-app.exe");
+                Some(crate::engine::process::ProcessInfo {
+                    name: "nina-app.exe".into(),
+                    pid: 42,
+                    exe_path: None,
+                })
+            },
+            disk_space: |_| Ok(()),
+        };
+        let urls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (result, events) = run_single_with(
+            &preflight,
+            RecordingDownloader { urls: urls.clone() },
+            SuccessInstaller,
+            &planned,
+            None,
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("process nina-app.exe (PID 42) is running")
+        );
+        assert!(matches!(
+            events.last(),
+            Some(Event::ProcessBlocking { pid: 42, .. })
+        ));
+        assert!(urls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn execute_single_disk_check_failure_fails_before_download() {
+        let planned = test_planned_update("nina-app");
+        let preflight = Preflight {
+            process_running: |_| None,
+            disk_space: |_| Err("full".into()),
+        };
+        let (result, events) = run_single_with(
+            &preflight,
+            RecordingDownloader {
+                urls: std::sync::Arc::default(),
+            },
+            SuccessInstaller,
+            &planned,
+            None,
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        assert_eq!(result.error.as_deref(), Some("disk space check: full"));
+        assert_eq!(package_complete(&events).0, "failed");
     }
 
     #[tokio::test]

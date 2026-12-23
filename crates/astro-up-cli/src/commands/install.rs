@@ -93,76 +93,7 @@ pub async fn handle_install(
     let (event_tx, rx) = broadcast::channel::<Event>(64);
     let (_bar, event_handle) = forward_events(rx, *mode);
 
-    let orchestrator = build_orchestrator(state, event_tx)?;
-
-    let request = UpdateRequest {
-        packages: vec![id],
-        allow_major: false,
-        allow_downgrade: false,
-        dry_run: false,
-        confirmed: true,
-        force_reinstall: false,
-        quiet: state.config.ui.default_install_method
-            == astro_up_core::config::InstallMethod::Silent,
-        install_scope: state.config.ui.default_install_scope.clone(),
-        portable_apps_dir: portable_apps_dir(state),
-    };
-
-    let orch_plan = orchestrator
-        .plan(request)
-        .await
-        .map_err(|e| eyre!("planning failed: {e}"))?;
-
-    let on_event: EventCallback = Box::new(|_event| {
-        // Events already forwarded via broadcast channel
-    });
-
-    // Asset selector: prompt user when multiple download options exist
-    let asset_selector: astro_up_core::engine::orchestrator::AssetSelector = Box::new(select_asset);
-
-    let result = orchestrator
-        .execute(orch_plan, on_event, Some(asset_selector), cancel)
-        .await
-        .map_err(|e| eyre!("install failed: {e}"))?;
-
-    // Drop the event handle to let the forwarder finish
-    drop(event_handle);
-
-    let verified = verify_installed(state, package).await;
-
-    if *mode == OutputMode::Json {
-        return print_json(&serde_json::json!({
-            "plan": plan,
-            "result": result,
-            "verified": verified,
-        }));
-    }
-
-    if mode.should_print() {
-        let note = if verified {
-            "verified"
-        } else {
-            "detection could not verify installation"
-        };
-        println!("Install complete: {} {} ({note})", pkg.name, latest.version);
-    }
-    tracing::debug!(package, verified, "exiting handle_install");
-    Ok(())
-}
-
-/// Create the orchestrator (same pattern as GUI's `run_orchestrated_operation`).
-fn build_orchestrator(
-    state: &CliState,
-    event_tx: broadcast::Sender<Event>,
-) -> Result<
-    UpdateOrchestrator<
-        CatalogPackageSource,
-        SqliteLedgerStore,
-        DownloadManager,
-        InstallerService,
-        BackupService,
-    >,
-> {
+    // Create orchestrator (same pattern as GUI's run_orchestrated_operation)
     let catalog_path = state.catalog_path().to_path_buf();
     let packages = CatalogPackageSource::new(catalog_path);
     let ledger = SqliteLedgerStore::new(state.db_path.clone());
@@ -180,7 +111,7 @@ fn build_orchestrator(
     } else {
         state.config.paths.download_dir.clone()
     };
-    UpdateOrchestrator::new(
+    let orchestrator = UpdateOrchestrator::new(
         &lock_path,
         packages,
         ledger,
@@ -190,52 +121,102 @@ fn build_orchestrator(
         db,
         download_dir,
     )
-    .map_err(|e| eyre!("failed to create orchestrator: {e}"))
-}
+    .map_err(|e| eyre!("failed to create orchestrator: {e}"))?;
 
-fn portable_apps_dir(state: &CliState) -> Option<std::path::PathBuf> {
-    let dir = &state.config.paths.portable_apps_dir;
-    if dir.as_os_str().is_empty() {
-        None
-    } else {
-        Some(dir.clone())
-    }
-}
+    let pkg_ids = vec![id];
+    let quiet =
+        state.config.ui.default_install_method == astro_up_core::config::InstallMethod::Silent;
+    let request = UpdateRequest {
+        packages: pkg_ids,
+        allow_major: false,
+        allow_downgrade: false,
+        dry_run: false,
+        confirmed: true,
+        force_reinstall: false,
+        quiet,
+        install_scope: state.config.ui.default_install_scope.clone(),
+        portable_apps_dir: {
+            let dir = &state.config.paths.portable_apps_dir;
+            if dir.as_os_str().is_empty() {
+                None
+            } else {
+                Some(dir.clone())
+            }
+        },
+    };
 
-/// Prompt the user to pick one of several download assets.
-fn select_asset(
-    package_name: &str,
-    assets: &[astro_up_core::catalog::types::ReleaseAsset],
-) -> Option<usize> {
-    if assets.len() <= 1 {
-        return Some(0);
-    }
-    let items: Vec<String> = assets
-        .iter()
-        .map(|a| format!("{} ({:.1} MB)", a.name, a.size as f64 / 1024.0 / 1024.0))
-        .collect();
-    println!("Multiple download options for {package_name}:");
-    dialoguer::Select::new()
-        .with_prompt("Choose variant")
-        .items(&items)
-        .default(0)
-        .interact_opt()
-        .ok()
-        .flatten()
-}
+    let orch_plan = orchestrator
+        .plan(request)
+        .await
+        .map_err(|e| eyre!("planning failed: {e}"))?;
 
-/// Post-install verification: re-run detection for this package (T012).
-async fn verify_installed(state: &CliState, package: &str) -> bool {
+    let on_event: EventCallback = Box::new(|_event| {
+        // Events already forwarded via broadcast channel
+    });
+
+    // Asset selector: prompt user when multiple download options exist
+    let asset_selector: astro_up_core::engine::orchestrator::AssetSelector =
+        Box::new(|package_name, assets| {
+            if assets.len() <= 1 {
+                return Some(0);
+            }
+            let items: Vec<String> = assets
+                .iter()
+                .map(|a| format!("{} ({:.1} MB)", a.name, a.size as f64 / 1024.0 / 1024.0))
+                .collect();
+            println!("Multiple download options for {package_name}:");
+            dialoguer::Select::new()
+                .with_prompt("Choose variant")
+                .items(&items)
+                .default(0)
+                .interact_opt()
+                .ok()
+                .flatten()
+        });
+
+    let result = orchestrator
+        .execute(orch_plan, on_event, Some(asset_selector), cancel)
+        .await
+        .map_err(|e| eyre!("install failed: {e}"))?;
+
+    // Drop the event handle to let the forwarder finish
+    drop(event_handle);
+
+    // Post-install verification: re-run detection for this package (T012)
     let verify_packages = CatalogPackageSource::new(state.catalog_path().to_path_buf());
     let verify_ledger = SqliteLedgerStore::new(state.db_path.clone());
     let scanner = astro_up_core::detect::scanner::Scanner::new(verify_packages, verify_ledger);
     let verify_result = scanner.scan().await;
 
-    verify_result
+    let verified = verify_result
         .as_ref()
         .ok()
         .and_then(|sr| sr.results.iter().find(|r| r.package_id == package))
-        .is_some_and(|r| r.result.is_installed())
+        .is_some_and(|r| r.result.is_installed());
+
+    if *mode == OutputMode::Json {
+        return print_json(&serde_json::json!({
+            "plan": plan,
+            "result": result,
+            "verified": verified,
+        }));
+    }
+
+    if mode.should_print() {
+        if verified {
+            println!(
+                "Install complete: {} {} (verified)",
+                pkg.name, latest.version
+            );
+        } else {
+            println!(
+                "Install complete: {} {} (detection could not verify installation)",
+                pkg.name, latest.version
+            );
+        }
+    }
+    tracing::debug!(package, verified, "exiting handle_install");
+    Ok(())
 }
 
 #[derive(Tabled, Serialize)]

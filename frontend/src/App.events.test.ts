@@ -55,12 +55,14 @@ function mountApp() {
 }
 
 const ops = useOperations();
+const queue = useUpdateQueue();
 const stepMessages = () => ops.operation.value?.steps.map((s) => s.message) ?? [];
 
 describe("App core-event handling", () => {
   beforeEach(() => {
     toastAdd.mockClear();
     ops.dismissOperation();
+    queue.clearQueue();
     mountApp();
   });
 
@@ -152,9 +154,8 @@ describe("App core-event handling", () => {
     });
   });
 
-  // Queue state is a module singleton that never resets, so these run last.
   it("skips a blocked package and labels the next one in queue mode", () => {
-    void useUpdateQueue().enqueue([{ id: "nina", name: "NINA" }]);
+    void queue.enqueue([{ id: "nina", name: "NINA" }]);
     emitCoreEvent({ type: "package_started", data: { package_id: "nina", step_count: 5 } });
     expect(ops.operation.value?.label).toBe("Updating NINA");
 

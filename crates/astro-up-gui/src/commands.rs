@@ -1214,7 +1214,48 @@ pub async fn complete_survey(state: State<'_, AppState>) -> Result<(), CoreError
 
 #[cfg(test)]
 mod tests {
-    use super::config_entries;
+    use tauri::Manager;
+
+    use super::{config_entries, save_config};
+    use crate::state::AppState;
+
+    /// `save_config` persists each JSON value through the config store, skips nulls and empty
+    /// path fields, tolerates an unknown key, and reloads the managed config.
+    #[tokio::test]
+    async fn save_config_persists_valid_keys_and_reloads_state() {
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        app.manage(AppState::new(dir.path()).unwrap());
+
+        save_config(
+            app.state::<AppState>(),
+            serde_json::json!({
+                "startup": { "start_minimized": true, "start_at_login": null },
+                "network": { "download_speed_limit": 1234 },
+                "paths": { "download_dir": "" },
+                "bogus": { "key": "ignored" },
+            }),
+        )
+        .await
+        .unwrap();
+
+        let state = app.state::<AppState>();
+        let config = state.config.lock().clone();
+        assert!(config.startup.start_minimized);
+        assert_eq!(config.network.download_speed_limit, 1234);
+        assert!(!config.startup.start_at_login, "null leaves the default");
+        let store = state.open_config_store().unwrap();
+        assert_eq!(
+            store.get("startup.start_minimized").unwrap().as_deref(),
+            Some("true")
+        );
+        assert_eq!(store.get("startup.start_at_login").unwrap(), None);
+        assert_eq!(
+            store.get("paths.download_dir").unwrap(),
+            None,
+            "empty path skipped"
+        );
+    }
 
     #[test]
     fn config_entries_flattens_sections_and_skips_defaults() {
