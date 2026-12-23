@@ -27,3 +27,4 @@ features:
   - title: Configurable
     details: SQLite-backed configuration with sensible defaults. All settings adjustable from the GUI, CLI, or directly in the database.
 ---
+
