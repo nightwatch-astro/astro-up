@@ -38,101 +38,25 @@ pub(crate) async fn stream_download(
 ) -> Result<StreamResult, CoreError> {
     let mut hasher = Sha256::new();
 
-    // Check for existing .part file and attempt resume
-    if attempt_resume && part_path.exists() {
-        let part_meta = tokio::fs::metadata(part_path).await?;
-        let part_size = part_meta.len();
-
-        if part_size > 0 {
-            // Probe server with Range header
-            let probe = client
-                .get(url)
-                .header("Range", format!("bytes={part_size}-"))
-                .send()
-                .await
-                .map_err(|e| CoreError::DownloadFailed {
-                    url: url.to_owned(),
-                    status: e.status().map_or(0, |s| s.as_u16()),
-                    reason: e.to_string(),
-                })?;
-
-            if probe.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-                // Check freshness: if server's Last-Modified is newer than .part mtime, restart
-                let should_restart = if let Some(last_modified) =
-                    probe.headers().get("Last-Modified")
-                {
-                    if let Ok(server_date) = httpdate_parse(last_modified.to_str().unwrap_or("")) {
-                        if let Ok(part_modified) = part_meta.modified() {
-                            let part_time: chrono::DateTime<chrono::Utc> = part_modified.into();
-                            server_date > part_time
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                };
-
-                // Validate .part size against server Content-Range
-                let server_reports_valid =
-                    if let Some(content_range) = probe.headers().get("Content-Range") {
-                        // Format: bytes START-END/TOTAL
-                        if let Some(total_str) = content_range
-                            .to_str()
-                            .ok()
-                            .and_then(|s| s.split('/').next_back())
-                        {
-                            if let Ok(total) = total_str.parse::<u64>() {
-                                part_size <= total
-                            } else {
-                                true // Can't parse, allow
-                            }
-                        } else {
-                            true
-                        }
-                    } else {
-                        true
-                    };
-
-                if !should_restart && server_reports_valid {
-                    // Resume: hash existing bytes first, then append
-                    let mut existing_file = tokio::fs::File::open(part_path).await?;
-                    let mut buf = vec![0u8; 65536];
-                    loop {
-                        let n = existing_file.read(&mut buf).await?;
-                        if n == 0 {
-                            break;
-                        }
-                        hasher.update(&buf[..n]);
-                    }
-                    drop(existing_file);
-
-                    // Stream remaining bytes from the probe response
-                    // Resume doesn't capture a new ETag (use existing one)
-                    return stream_response(
-                        probe,
-                        part_path,
-                        true,
-                        &mut hasher,
-                        part_size,
-                        event_tx,
-                        id,
-                        throttle_bytes_per_sec,
-                        cancel_token,
-                        true,
-                        None,
-                    )
-                    .await;
-                }
-            }
-            // If we get here: server returned 200 (no Range), or freshness check failed,
-            // or .part is corrupt — delete and restart
-            if let Err(e) = tokio::fs::remove_file(part_path).await {
-                tracing::debug!(path = %part_path.display(), error = %e, "failed to remove stale .part file");
-            }
-        }
+    if attempt_resume
+        && part_path.exists()
+        && let Some((probe, part_size)) = try_resume(client, url, part_path, &mut hasher).await?
+    {
+        // Resume doesn't capture a new ETag (use existing one)
+        return stream_response(
+            probe,
+            part_path,
+            true,
+            &mut hasher,
+            part_size,
+            event_tx,
+            id,
+            throttle_bytes_per_sec,
+            cancel_token,
+            true,
+            None,
+        )
+        .await;
     }
 
     // Fresh download
@@ -140,11 +64,7 @@ pub(crate) async fn stream_download(
         .get(url)
         .send()
         .await
-        .map_err(|e| CoreError::DownloadFailed {
-            url: url.to_owned(),
-            status: e.status().map_or(0, |s| s.as_u16()),
-            reason: e.to_string(),
-        })?;
+        .map_err(|e| download_send_error(url, &e))?;
 
     let status = response.status();
     if !status.is_success() {
@@ -191,6 +111,95 @@ pub(crate) async fn stream_download(
     .await
 }
 
+/// Map a failed request send to a `DownloadFailed` error.
+fn download_send_error(url: &str, e: &reqwest::Error) -> CoreError {
+    CoreError::DownloadFailed {
+        url: url.to_owned(),
+        status: e.status().map_or(0, |s| s.as_u16()),
+        reason: e.to_string(),
+    }
+}
+
+/// Probe the server with a Range request for an existing `.part` file.
+///
+/// Returns the probe response and the `.part` size when the server accepts the
+/// resume, after hashing the existing bytes into `hasher`. Otherwise (server
+/// returned 200 without Range, freshness check failed, or the `.part` file is
+/// corrupt) the stale `.part` file is deleted and `None` is returned. An empty
+/// `.part` file returns `None` without a request.
+async fn try_resume(
+    client: &reqwest::Client,
+    url: &str,
+    part_path: &Path,
+    hasher: &mut Sha256,
+) -> Result<Option<(reqwest::Response, u64)>, CoreError> {
+    let part_meta = tokio::fs::metadata(part_path).await?;
+    let part_size = part_meta.len();
+    if part_size == 0 {
+        return Ok(None);
+    }
+
+    let probe = client
+        .get(url)
+        .header("Range", format!("bytes={part_size}-"))
+        .send()
+        .await
+        .map_err(|e| download_send_error(url, &e))?;
+
+    if probe.status() == reqwest::StatusCode::PARTIAL_CONTENT
+        && !server_is_newer(&probe, &part_meta)
+        && part_fits_content_range(&probe, part_size)
+    {
+        hash_existing_bytes(part_path, hasher).await?;
+        return Ok(Some((probe, part_size)));
+    }
+
+    if let Err(e) = tokio::fs::remove_file(part_path).await {
+        tracing::debug!(path = %part_path.display(), error = %e, "failed to remove stale .part file");
+    }
+    Ok(None)
+}
+
+/// True when the server's Last-Modified is newer than the `.part` file mtime.
+fn server_is_newer(probe: &reqwest::Response, part_meta: &std::fs::Metadata) -> bool {
+    let Some(last_modified) = probe.headers().get("Last-Modified") else {
+        return false;
+    };
+    let Ok(server_date) = httpdate_parse(last_modified.to_str().unwrap_or("")) else {
+        return false;
+    };
+    let Ok(part_modified) = part_meta.modified() else {
+        return false;
+    };
+    let part_time: chrono::DateTime<chrono::Utc> = part_modified.into();
+    server_date > part_time
+}
+
+/// Validate the `.part` size against the server's Content-Range total
+/// (`bytes START-END/TOTAL`). Unparseable or absent headers allow the resume.
+fn part_fits_content_range(probe: &reqwest::Response, part_size: u64) -> bool {
+    probe
+        .headers()
+        .get("Content-Range")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split('/').next_back())
+        .and_then(|total| total.parse::<u64>().ok())
+        .is_none_or(|total| part_size <= total)
+}
+
+/// Feed the existing `.part` bytes into the hasher so a resumed download hashes the whole file.
+async fn hash_existing_bytes(part_path: &Path, hasher: &mut Sha256) -> Result<(), CoreError> {
+    let mut existing_file = tokio::fs::File::open(part_path).await?;
+    let mut buf = vec![0u8; 65536];
+    loop {
+        let n = existing_file.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        hasher.update(&buf[..n]);
+    }
+}
+
 /// Parse an HTTP date string (RFC 2822 or RFC 7231).
 fn httpdate_parse(s: &str) -> Result<chrono::DateTime<chrono::Utc>, ()> {
     chrono::DateTime::parse_from_rfc2822(s)
@@ -217,31 +226,16 @@ async fn stream_response(
     resumed: bool,
     etag: Option<String>,
 ) -> Result<StreamResult, CoreError> {
-    let total_bytes = if let Some(content_length) = response.content_length() {
-        initial_bytes + content_length
-    } else {
-        0
-    };
+    let total_bytes = response
+        .content_length()
+        .map_or(0, |content_length| initial_bytes + content_length);
 
-    let mut file = if append {
-        tokio::fs::OpenOptions::new()
-            .append(true)
-            .open(part_path)
-            .await?
-    } else {
-        tokio::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(part_path)
-            .await?
-    };
+    let mut file = open_part_file(part_path, append).await?;
 
     let mut bytes_downloaded = initial_bytes;
     let start = Instant::now();
     let mut last_progress = Instant::now();
-    let mut speed_window: VecDeque<(Instant, u64)> = VecDeque::new();
-    speed_window.push_back((start, bytes_downloaded));
+    let mut speed_window = SpeedWindow::new(start, bytes_downloaded);
 
     let url = response.url().to_string();
 
@@ -264,53 +258,17 @@ async fn stream_response(
         bytes_downloaded += chunk.len() as u64;
 
         let now = Instant::now();
-        speed_window.push_back((now, bytes_downloaded));
-        while speed_window.len() > 1 {
-            if now.duration_since(speed_window[0].0) > Duration::from_secs(5) {
-                speed_window.pop_front();
-            } else {
-                break;
-            }
-        }
+        let speed = speed_window.record(now, bytes_downloaded);
 
-        let speed = if speed_window.len() >= 2 {
-            let first = &speed_window[0];
-            let elapsed_window = now.duration_since(first.0).as_secs_f64();
-            if elapsed_window > 0.0 {
-                (bytes_downloaded - first.1) as f64 / elapsed_window
-            } else {
-                0.0
-            }
-        } else {
-            0.0
-        };
-
-        let since_last = now.duration_since(last_progress);
-        if since_last >= Duration::from_millis(250) {
-            let progress = if total_bytes > 0 {
-                bytes_downloaded as f64 / total_bytes as f64
-            } else {
-                0.0
-            };
-
-            let elapsed = start.elapsed();
-            let estimated_remaining = if total_bytes > 0 && speed > 0.0 {
-                let remaining_bytes = total_bytes.saturating_sub(bytes_downloaded);
-                Some(Duration::from_secs_f64(remaining_bytes as f64 / speed))
-            } else {
-                None
-            };
-
+        if now.duration_since(last_progress) >= Duration::from_millis(250) {
             // Intentionally silent: high-frequency progress event (hundreds per download)
-            let _ = event_tx.send(Event::DownloadProgress {
-                id: id.to_owned(),
-                progress,
+            let _ = event_tx.send(progress_event(
+                id,
                 bytes_downloaded,
                 total_bytes,
                 speed,
-                elapsed,
-                estimated_remaining,
-            });
+                start.elapsed(),
+            ));
             last_progress = now;
         }
 
@@ -332,6 +290,79 @@ async fn stream_response(
         resumed,
         etag,
     })
+}
+
+async fn open_part_file(part_path: &Path, append: bool) -> std::io::Result<tokio::fs::File> {
+    let mut options = tokio::fs::OpenOptions::new();
+    if append {
+        options.append(true);
+    } else {
+        options.create(true).truncate(true).write(true);
+    }
+    options.open(part_path).await
+}
+
+/// Sliding window of (time, bytes) samples used to compute the recent download speed.
+struct SpeedWindow {
+    samples: VecDeque<(Instant, u64)>,
+}
+
+impl SpeedWindow {
+    const SPAN: Duration = Duration::from_secs(5);
+
+    fn new(start: Instant, bytes: u64) -> Self {
+        let mut samples = VecDeque::new();
+        samples.push_back((start, bytes));
+        Self { samples }
+    }
+
+    /// Add a sample, drop samples older than the window span, and return bytes/sec over the window.
+    fn record(&mut self, now: Instant, bytes_downloaded: u64) -> f64 {
+        self.samples.push_back((now, bytes_downloaded));
+        while self.samples.len() > 1 && now.duration_since(self.samples[0].0) > Self::SPAN {
+            self.samples.pop_front();
+        }
+
+        if self.samples.len() < 2 {
+            return 0.0;
+        }
+        let first = &self.samples[0];
+        let elapsed_window = now.duration_since(first.0).as_secs_f64();
+        if elapsed_window > 0.0 {
+            (bytes_downloaded - first.1) as f64 / elapsed_window
+        } else {
+            0.0
+        }
+    }
+}
+
+fn progress_event(
+    id: &str,
+    bytes_downloaded: u64,
+    total_bytes: u64,
+    speed: f64,
+    elapsed: Duration,
+) -> Event {
+    let progress = if total_bytes > 0 {
+        bytes_downloaded as f64 / total_bytes as f64
+    } else {
+        0.0
+    };
+    let estimated_remaining = if total_bytes > 0 && speed > 0.0 {
+        let remaining_bytes = total_bytes.saturating_sub(bytes_downloaded);
+        Some(Duration::from_secs_f64(remaining_bytes as f64 / speed))
+    } else {
+        None
+    };
+    Event::DownloadProgress {
+        id: id.to_owned(),
+        progress,
+        bytes_downloaded,
+        total_bytes,
+        speed,
+        elapsed,
+        estimated_remaining,
+    }
 }
 
 /// Get available disk space for the partition containing `path`.

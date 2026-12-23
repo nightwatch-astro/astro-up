@@ -146,6 +146,194 @@ pub type AssetSelector =
     Box<dyn Fn(&str, &[crate::catalog::types::ReleaseAsset]) -> Option<usize> + Send + Sync>;
 
 // ---------------------------------------------------------------------------
+// PackageRun — per-package context for `execute_single`
+// ---------------------------------------------------------------------------
+
+/// Context shared by the steps of one package pipeline: builds results and emits
+/// the terminal event for early exits.
+struct PackageRun<'a> {
+    planned: &'a crate::engine::planner::PlannedUpdate,
+    on_event: &'a EventCallback,
+    preflight: &'a Preflight,
+    start: std::time::Instant,
+}
+
+/// Best-effort disk space check. Returns `Err` with a message if the check
+/// itself fails (not if space is insufficient — that returns `CoreError`).
+fn check_disk_space(_url: &str) -> Result<(), String> {
+    use sysinfo::Disks;
+
+    let disks = Disks::new_with_refreshed_list();
+    // Find the disk mounted at the system temp dir (download destination)
+    let temp = std::env::temp_dir();
+    let mut best_match: Option<&sysinfo::Disk> = None;
+    let mut best_len = 0;
+
+    for disk in disks.list() {
+        let mount = disk.mount_point();
+        if temp.starts_with(mount) {
+            let len = mount.as_os_str().len();
+            if len > best_len {
+                best_len = len;
+                best_match = Some(disk);
+            }
+        }
+    }
+
+    if let Some(disk) = best_match {
+        let available = disk.available_space();
+        // Require at least 100 MB free (conservative minimum)
+        const MIN_FREE: u64 = 100 * 1024 * 1024;
+        if available < MIN_FREE {
+            return Err(format!(
+                "insufficient disk space: {available} bytes available, need at least {MIN_FREE}"
+            ));
+        }
+    } else {
+        return Err("could not determine disk for temp directory".into());
+    }
+
+    Ok(())
+}
+
+/// The system checks that run before a download: a blocking process and free disk space.
+/// Tests substitute deterministic results, because the real checks scan the process table
+/// and the disks.
+struct Preflight {
+    process_running: fn(&str) -> Option<super::process::ProcessInfo>,
+    disk_space: fn(&str) -> Result<(), String>,
+}
+
+impl Preflight {
+    const SYSTEM: Self = Self {
+        process_running: super::process::check_process_running,
+        disk_space: check_disk_space,
+    };
+}
+
+impl PackageRun<'_> {
+    fn result(
+        &self,
+        status: OperationStatus,
+        error: Option<String>,
+        backup_path: Option<PathBuf>,
+    ) -> PackageResult {
+        PackageResult {
+            package_id: self.planned.package_id.clone(),
+            from_version: self.planned.current_version.clone(),
+            to_version: self.planned.target_version.clone(),
+            status,
+            duration: self.start.elapsed(),
+            error,
+            backup_path,
+        }
+    }
+
+    fn emit_complete(&self, status: &str, error: Option<String>) {
+        (self.on_event)(Event::PackageComplete {
+            package_id: self.planned.package_id.clone(),
+            status: status.into(),
+            error,
+            download_path: None,
+        });
+    }
+
+    /// Emit `PackageComplete(failed)` and build the failed result.
+    fn fail(&self, error: String, backup_path: Option<PathBuf>) -> Box<PackageResult> {
+        self.emit_complete("failed", Some(error.clone()));
+        Box::new(self.result(OperationStatus::Failed, Some(error), backup_path))
+    }
+
+    /// Emit `PackageComplete(cancelled)` and build the cancelled result.
+    fn cancelled(&self, backup_path: Option<PathBuf>) -> Box<PackageResult> {
+        self.emit_complete("cancelled", None);
+        Box::new(self.result(OperationStatus::Cancelled, None, backup_path))
+    }
+
+    /// Cancellation is checked before each step.
+    fn check_cancel(&self, cancel: &CancellationToken) -> Result<(), Box<PackageResult>> {
+        if cancel.is_cancelled() {
+            return Err(self.cancelled(None));
+        }
+        Ok(())
+    }
+
+    /// 2. Check the process is not running (FR-018).
+    ///
+    /// The process name is derived from the software name (e.g. "NINA" → "NINA.exe"), or from
+    /// the detection config's `file_path` file name when present.
+    fn check_process_not_running(&self) -> Result<(), Box<PackageResult>> {
+        let planned = self.planned;
+        let process_name = planned
+            .software
+            .detection
+            .as_ref()
+            .and_then(|d| d.file_path.as_ref())
+            .and_then(|p| {
+                std::path::Path::new(p)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| format!("{}.exe", planned.software.name));
+
+        let Some(info) = (self.preflight.process_running)(&process_name) else {
+            return Ok(());
+        };
+        (self.on_event)(Event::ProcessBlocking {
+            package_id: planned.package_id.clone(),
+            process_name: info.name.clone(),
+            pid: info.pid,
+        });
+        Err(Box::new(self.result(
+            OperationStatus::Failed,
+            Some(format!(
+                "process {} (PID {}) is running",
+                info.name, info.pid
+            )),
+            None,
+        )))
+    }
+
+    /// 4. Resolve the download URL from assets, falling back to `version_entry.url`.
+    fn resolve_download_url(
+        &self,
+        asset_selector: &Option<AssetSelector>,
+    ) -> Result<String, Box<PackageResult>> {
+        let planned = self.planned;
+        let entry = &planned.version_entry;
+        let url = match entry.assets.as_slice() {
+            [] => entry.url.clone(),
+            [only] => only.url.clone(),
+            assets => match asset_selector {
+                // Multiple assets — ask user to pick
+                Some(selector) => match selector(&planned.software.name, assets) {
+                    Some(idx) if idx < assets.len() => assets[idx].url.clone(),
+                    _ => {
+                        return Err(self.fail(
+                            format!("asset selection cancelled for {}", planned.software.name),
+                            None,
+                        ));
+                    }
+                },
+                // No selector — auto-pick first asset
+                None => assets[0].url.clone(),
+            },
+        };
+
+        if url.is_empty() {
+            return Err(self.fail(
+                format!(
+                    "no download URL in catalog for {} {}",
+                    planned.package_id, entry.version
+                ),
+                None,
+            ));
+        }
+        Ok(url)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Orchestrator trait
 // ---------------------------------------------------------------------------
 
@@ -198,27 +386,20 @@ where
 {
     // Fields are used by pipeline methods added in T014–T016.
     /// Read-only catalog access (package list, version entries).
-    #[allow(dead_code)]
     pub(crate) catalog: C,
     /// Installed-version detection (ledger read/write).
-    #[allow(dead_code)]
     pub(crate) detector: L,
     /// File downloader.
-    #[allow(dead_code)]
     pub(crate) downloader: D,
     /// Installer / uninstaller.
-    #[allow(dead_code)]
     pub(crate) installer: I,
     /// Backup & restore manager.
-    #[allow(dead_code)]
     pub(crate) backup: B,
     /// Shared database connection for history recording.
-    #[allow(dead_code)]
     pub(crate) db: std::sync::Arc<std::sync::Mutex<rusqlite::Connection>>,
     /// Directory for downloaded installers (from config `paths.download_dir`).
     pub(crate) download_dir: PathBuf,
     /// Global orchestration lock — held for the lifetime of this struct.
-    #[allow(dead_code)]
     pub(crate) lock: super::lock::OrchestrationLock,
 }
 
@@ -278,7 +459,6 @@ where
     /// Steps: emit start → check process → check disk → download → backup →
     /// install → verify → emit complete. Returns a [`PackageResult`] with the
     /// outcome.
-    #[allow(dead_code)] // Called by `execute()` added in T015–T016.
     pub(crate) async fn execute_single(
         &self,
         planned: &crate::engine::planner::PlannedUpdate,
@@ -289,10 +469,37 @@ where
         install_scope: &crate::config::InstallScope,
         portable_apps_dir: &Option<std::path::PathBuf>,
     ) -> PackageResult {
-        use std::time::Instant;
+        self.execute_single_with(
+            &Preflight::SYSTEM,
+            planned,
+            on_event,
+            asset_selector,
+            cancel,
+            quiet,
+            install_scope,
+            portable_apps_dir,
+        )
+        .await
+    }
 
-        let start = Instant::now();
-        let pkg_id = &planned.package_id;
+    /// [`Self::execute_single`] with the preflight checks supplied by the caller.
+    async fn execute_single_with(
+        &self,
+        preflight: &Preflight,
+        planned: &crate::engine::planner::PlannedUpdate,
+        on_event: &EventCallback,
+        asset_selector: &Option<AssetSelector>,
+        cancel: &CancellationToken,
+        quiet: bool,
+        install_scope: &crate::config::InstallScope,
+        portable_apps_dir: &Option<std::path::PathBuf>,
+    ) -> PackageResult {
+        let run = PackageRun {
+            planned,
+            on_event,
+            preflight,
+            start: std::time::Instant::now(),
+        };
 
         // Count pipeline steps: process check, disk check, download, install, verify
         // + optional backup
@@ -300,153 +507,52 @@ where
 
         // 1. Emit PackageStarted
         on_event(Event::PackageStarted {
-            package_id: pkg_id.clone(),
+            package_id: planned.package_id.clone(),
             step_count,
         });
 
-        // Check cancellation before each step
-        macro_rules! check_cancel {
-            () => {
-                if cancel.is_cancelled() {
-                    on_event(Event::PackageComplete {
-                        package_id: pkg_id.clone(),
-                        status: "cancelled".into(),
-                        error: None,
-                        download_path: None,
-                    });
-                    return PackageResult {
-                        package_id: pkg_id.clone(),
-                        from_version: planned.current_version.clone(),
-                        to_version: planned.target_version.clone(),
-                        status: super::history::OperationStatus::Cancelled,
-                        duration: start.elapsed(),
-                        error: None,
-                        backup_path: None,
-                    };
-                }
-            };
+        match self
+            .run_pipeline(
+                &run,
+                asset_selector,
+                cancel,
+                quiet,
+                install_scope,
+                portable_apps_dir,
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(early_exit) => *early_exit,
         }
+    }
 
-        check_cancel!();
+    /// The pipeline steps after `PackageStarted`. `Err` carries the result of an early exit
+    /// (cancelled, blocked or failed); `Ok` carries the completed package.
+    async fn run_pipeline(
+        &self,
+        run: &PackageRun<'_>,
+        asset_selector: &Option<AssetSelector>,
+        cancel: &CancellationToken,
+        quiet: bool,
+        install_scope: &crate::config::InstallScope,
+        portable_apps_dir: &Option<std::path::PathBuf>,
+    ) -> Result<PackageResult, Box<PackageResult>> {
+        let planned = run.planned;
+        let pkg_id = &planned.package_id;
 
-        // 2. Check process not running (FR-018)
-        //    Derive process name from the software name (e.g. "NINA" → "NINA.exe").
-        //    If the detection config has a file_path, extract the filename from it.
-        let process_name = planned
-            .software
-            .detection
-            .as_ref()
-            .and_then(|d| d.file_path.as_ref())
-            .and_then(|p| {
-                std::path::Path::new(p)
-                    .file_name()
-                    .map(|f| f.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| format!("{}.exe", planned.software.name));
-
-        if let Some(info) = super::process::check_process_running(&process_name) {
-            on_event(Event::ProcessBlocking {
-                package_id: pkg_id.clone(),
-                process_name: info.name.clone(),
-                pid: info.pid,
-            });
-            return PackageResult {
-                package_id: pkg_id.clone(),
-                from_version: planned.current_version.clone(),
-                to_version: planned.target_version.clone(),
-                status: super::history::OperationStatus::Failed,
-                duration: start.elapsed(),
-                error: Some(format!(
-                    "process {} (PID {}) is running",
-                    info.name, info.pid
-                )),
-                backup_path: None,
-            };
-        }
-
-        check_cancel!();
+        run.check_cancel(cancel)?;
+        run.check_process_not_running()?;
+        run.check_cancel(cancel)?;
 
         // 3. Check disk space (FR-011) — abort if insufficient
-        if let Err(e) = Self::check_disk_space(&planned.version_entry.url) {
-            on_event(Event::PackageComplete {
-                package_id: pkg_id.clone(),
-                status: "failed".into(),
-                error: Some(format!("disk space check: {e}")),
-                download_path: None,
-            });
-            return PackageResult {
-                package_id: pkg_id.clone(),
-                from_version: planned.current_version.clone(),
-                to_version: planned.target_version.clone(),
-                status: super::history::OperationStatus::Failed,
-                duration: start.elapsed(),
-                error: Some(format!("disk space check: {e}")),
-                backup_path: None,
-            };
+        if let Err(e) = (run.preflight.disk_space)(&planned.version_entry.url) {
+            return Err(run.fail(format!("disk space check: {e}"), None));
         }
+        run.check_cancel(cancel)?;
 
-        check_cancel!();
-
-        // 4. Resolve download URL from assets or fallback to version_entry.url
-        let download_url = match planned.version_entry.assets.len() {
-            0 => planned.version_entry.url.clone(),
-            1 => planned.version_entry.assets[0].url.clone(),
-            _ => {
-                // Multiple assets — ask user to pick
-                if let Some(selector) = asset_selector {
-                    match selector(&planned.software.name, &planned.version_entry.assets) {
-                        Some(idx) if idx < planned.version_entry.assets.len() => {
-                            planned.version_entry.assets[idx].url.clone()
-                        }
-                        _ => {
-                            let err_msg =
-                                format!("asset selection cancelled for {}", planned.software.name);
-                            on_event(Event::PackageComplete {
-                                package_id: pkg_id.clone(),
-                                status: "failed".into(),
-                                error: Some(err_msg.clone()),
-                                download_path: None,
-                            });
-                            return PackageResult {
-                                package_id: pkg_id.clone(),
-                                from_version: planned.current_version.clone(),
-                                to_version: planned.target_version.clone(),
-                                status: super::history::OperationStatus::Failed,
-                                duration: start.elapsed(),
-                                error: Some(err_msg),
-                                backup_path: None,
-                            };
-                        }
-                    }
-                } else {
-                    // No selector — auto-pick first asset
-                    planned.version_entry.assets[0].url.clone()
-                }
-            }
-        };
-
-        if download_url.is_empty() {
-            let err_msg = format!(
-                "no download URL in catalog for {} {}",
-                pkg_id, planned.version_entry.version
-            );
-            on_event(Event::PackageComplete {
-                package_id: pkg_id.clone(),
-                status: "failed".into(),
-                error: Some(err_msg.clone()),
-                download_path: None,
-            });
-            return PackageResult {
-                package_id: pkg_id.clone(),
-                from_version: planned.current_version.clone(),
-                to_version: planned.target_version.clone(),
-                status: super::history::OperationStatus::Failed,
-                duration: start.elapsed(),
-                error: Some(err_msg),
-                backup_path: None,
-            };
-        }
-
+        // 4. Resolve download URL and download
+        let download_url = run.resolve_download_url(asset_selector)?;
         let download_request = crate::download::DownloadRequest {
             url: download_url,
             expected_hash: planned.version_entry.sha256.clone(),
@@ -454,73 +560,25 @@ where
             filename: Self::installer_filename(planned),
             resume: true,
         };
-
         let download_result = match self
             .downloader
             .download(&download_request, cancel.child_token())
             .await
         {
             Ok(result) => result,
-            Err(e) => {
-                let err_msg = format!("download failed: {e}");
-                on_event(Event::PackageComplete {
-                    package_id: pkg_id.clone(),
-                    status: "failed".into(),
-                    error: Some(err_msg.clone()),
-                    download_path: None,
-                });
-                return PackageResult {
-                    package_id: pkg_id.clone(),
-                    from_version: planned.current_version.clone(),
-                    to_version: planned.target_version.clone(),
-                    status: super::history::OperationStatus::Failed,
-                    duration: start.elapsed(),
-                    error: Some(err_msg),
-                    backup_path: None,
-                };
-            }
+            Err(e) => return Err(run.fail(format!("download failed: {e}"), None)),
         };
-
         let installer_path = match &download_result {
-            crate::download::DownloadResult::Success { path, .. } => path.clone(),
-            crate::download::DownloadResult::Cached { path } => path.clone(),
+            crate::download::DownloadResult::Success { path, .. }
+            | crate::download::DownloadResult::Cached { path } => path.clone(),
         };
+        run.check_cancel(cancel)?;
 
-        check_cancel!();
-
-        // 5. Backup (if configured)
-        let mut backup_path = None;
-        if planned.has_backup_config
-            && let Some(ref backup_cfg) = planned.software.backup
-        {
-            let backup_request = crate::backup::types::BackupRequest {
-                package_id: pkg_id.to_string(),
-                version: planned.current_version.clone(),
-                config_paths: backup_cfg.config_paths.iter().map(PathBuf::from).collect(),
-                event_tx: tokio::sync::broadcast::channel(16).0,
-            };
-
-            match self.backup.backup(&backup_request).await {
-                Ok(metadata) => {
-                    // Use the first path as the backup location indicator
-                    if let Some(first) = metadata.paths.first() {
-                        backup_path = Some(first.clone());
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        package = %pkg_id,
-                        "backup failed, proceeding with install: {e}"
-                    );
-                }
-            }
-        }
-
-        check_cancel!();
+        let backup_path = self.backup_if_configured(planned).await;
+        run.check_cancel(cancel)?;
 
         // 6. Install
         let install_config = planned.software.install.clone().unwrap_or_default();
-
         let timeout = install_config
             .timeout
             .unwrap_or(std::time::Duration::from_secs(600));
@@ -536,6 +594,7 @@ where
         } else {
             None
         };
+        let is_download_only = install_config.method == crate::types::InstallMethod::DownloadOnly;
 
         let install_request = crate::install::types::InstallRequest {
             package_id: pkg_id.to_string(),
@@ -554,24 +613,7 @@ where
 
         let install_result = match self.installer.install(&install_request).await {
             Ok(result) => result,
-            Err(e) => {
-                let err_msg = format!("install failed: {e}");
-                on_event(Event::PackageComplete {
-                    package_id: pkg_id.clone(),
-                    status: "failed".into(),
-                    error: Some(err_msg.clone()),
-                    download_path: None,
-                });
-                return PackageResult {
-                    package_id: pkg_id.clone(),
-                    from_version: planned.current_version.clone(),
-                    to_version: planned.target_version.clone(),
-                    status: super::history::OperationStatus::Failed,
-                    duration: start.elapsed(),
-                    error: Some(err_msg),
-                    backup_path,
-                };
-            }
+            Err(e) => return Err(run.fail(format!("install failed: {e}"), backup_path)),
         };
 
         // Map install result to operation status and extract result path
@@ -580,21 +622,7 @@ where
                 (super::history::OperationStatus::RebootPending, path)
             }
             crate::install::types::InstallResult::Cancelled => {
-                on_event(Event::PackageComplete {
-                    package_id: pkg_id.clone(),
-                    status: "cancelled".into(),
-                    error: None,
-                    download_path: None,
-                });
-                return PackageResult {
-                    package_id: pkg_id.clone(),
-                    from_version: planned.current_version.clone(),
-                    to_version: planned.target_version.clone(),
-                    status: super::history::OperationStatus::Cancelled,
-                    duration: start.elapsed(),
-                    error: None,
-                    backup_path,
-                };
+                return Err(run.cancelled(backup_path));
             }
             crate::install::types::InstallResult::Success { path } => {
                 (super::history::OperationStatus::Success, path)
@@ -602,61 +630,20 @@ where
         };
 
         // For DownloadOnly packages, surface the download directory in the event
-        let download_path =
-            if install_request.install_config.method == crate::types::InstallMethod::DownloadOnly {
-                result_path.map(|p| p.to_string_lossy().into_owned())
-            } else {
-                None
-            };
+        let download_path = if is_download_only {
+            result_path.map(|p| p.to_string_lossy().into_owned())
+        } else {
+            None
+        };
 
-        check_cancel!();
+        run.check_cancel(cancel)?;
 
         // 7. Verify: re-detect installed version and compare with target (FR-009)
-        #[allow(clippy::branches_sharing_code)]
-        let final_status = if let Some(ref detection_config) = planned.software.detection {
-            let resolver = crate::detect::PathResolver::new();
-            let detection = crate::detect::run_chain(detection_config, &resolver, None, None).await;
-
-            match detection {
-                crate::detect::DetectionResult::Installed { version, .. } => {
-                    if version >= planned.target_version {
-                        install_status
-                    } else {
-                        tracing::warn!(
-                            package = %pkg_id,
-                            detected = %version,
-                            expected = %planned.target_version,
-                            "post-install version mismatch"
-                        );
-                        // Still report success — the installer ran without error
-                        // but the detected version may lag (e.g., registry not yet
-                        // updated). Log the mismatch for diagnostics.
-                        install_status
-                    }
-                }
-                crate::detect::DetectionResult::InstalledUnknownVersion { .. } => {
-                    tracing::info!(
-                        package = %pkg_id,
-                        "post-install detected but version unknown — verification skipped"
-                    );
-                    install_status
-                }
-                _ => {
-                    tracing::warn!(
-                        package = %pkg_id,
-                        "post-install detection did not find package — verification skipped"
-                    );
-                    install_status
-                }
-            }
-        } else {
-            // No detection config — skip verification
-            install_status
-        };
+        Self::log_post_install_verification(planned).await;
 
         // 7b. Record to ledger on success so package shows as installed
         if matches!(
-            final_status,
+            install_status,
             super::history::OperationStatus::Success
                 | super::history::OperationStatus::RebootPending
         ) && let Err(e) = self
@@ -671,13 +658,13 @@ where
         }
 
         // 8. Emit PackageComplete
-        let status_str = match &final_status {
+        let status_str = match &install_status {
             super::history::OperationStatus::Success => "succeeded",
             super::history::OperationStatus::Failed => "failed",
             super::history::OperationStatus::Cancelled => "cancelled",
             super::history::OperationStatus::RebootPending => "reboot_pending",
         };
-        on_event(Event::PackageComplete {
+        (run.on_event)(Event::PackageComplete {
             package_id: pkg_id.clone(),
             status: status_str.into(),
             error: None,
@@ -685,83 +672,105 @@ where
         });
 
         // 9. Record to operation history (best-effort — don't fail pipeline)
-        let result = PackageResult {
-            package_id: pkg_id.clone(),
-            from_version: planned.current_version.clone(),
-            to_version: planned.target_version.clone(),
-            status: final_status,
-            duration: start.elapsed(),
-            error: None,
-            backup_path,
-        };
-
-        if let Ok(conn) = self.db.lock() {
-            let op_type =
-                if result.from_version.raw == "0.0.0" || result.from_version.raw.is_empty() {
-                    super::history::OperationType::Install
-                } else {
-                    super::history::OperationType::Update
-                };
-            let record = super::history::OperationRecord {
-                id: 0,
-                package_id: result.package_id.as_ref().to_string(),
-                operation_type: op_type,
-                from_version: Some(result.from_version.raw.clone()),
-                to_version: Some(result.to_version.raw.clone()),
-                status: result.status.clone(),
-                duration_ms: result.duration.as_millis() as u64,
-                error_message: result.error.clone(),
-                created_at: chrono::Utc::now(),
-            };
-            if let Err(e) = super::history::record_operation(&conn, &record) {
-                tracing::warn!(package = %pkg_id, "failed to record operation history: {e}");
-            }
-        }
-
-        result
+        let result = run.result(install_status, None, backup_path);
+        self.record_history(&result);
+        Ok(result)
     }
 
-    /// Best-effort disk space check. Returns `Err` with a message if the check
-    /// itself fails (not if space is insufficient — that returns `CoreError`).
-    #[allow(dead_code)] // Called by `execute_single`.
-    fn check_disk_space(_url: &str) -> Result<(), String> {
-        use sysinfo::Disks;
+    /// 5. Backup (if configured). A failed backup is logged and the install proceeds.
+    async fn backup_if_configured(
+        &self,
+        planned: &crate::engine::planner::PlannedUpdate,
+    ) -> Option<PathBuf> {
+        if !planned.has_backup_config {
+            return None;
+        }
+        let backup_cfg = planned.software.backup.as_ref()?;
+        let pkg_id = &planned.package_id;
+        let backup_request = crate::backup::types::BackupRequest {
+            package_id: pkg_id.to_string(),
+            version: planned.current_version.clone(),
+            config_paths: backup_cfg.config_paths.iter().map(PathBuf::from).collect(),
+            event_tx: tokio::sync::broadcast::channel(16).0,
+        };
 
-        let disks = Disks::new_with_refreshed_list();
-        // Find the disk mounted at the system temp dir (download destination)
-        let temp = std::env::temp_dir();
-        let mut best_match: Option<&sysinfo::Disk> = None;
-        let mut best_len = 0;
+        match self.backup.backup(&backup_request).await {
+            // Use the first path as the backup location indicator
+            Ok(metadata) => metadata.paths.first().cloned(),
+            Err(e) => {
+                tracing::warn!(
+                    package = %pkg_id,
+                    "backup failed, proceeding with install: {e}"
+                );
+                None
+            }
+        }
+    }
 
-        for disk in disks.list() {
-            let mount = disk.mount_point();
-            if temp.starts_with(mount) {
-                let len = mount.as_os_str().len();
-                if len > best_len {
-                    best_len = len;
-                    best_match = Some(disk);
+    /// Re-detect the installed version and log how it compares with the target. Verification
+    /// is diagnostic only: the installer already ran without error, and the detected version
+    /// may lag (e.g. registry not yet updated), so the status never changes.
+    async fn log_post_install_verification(planned: &crate::engine::planner::PlannedUpdate) {
+        let pkg_id = &planned.package_id;
+        let Some(detection_config) = planned.software.detection.as_ref() else {
+            // No detection config — skip verification
+            return;
+        };
+        let resolver = crate::detect::PathResolver::new();
+        let detection = crate::detect::run_chain(detection_config, &resolver, None, None).await;
+
+        match detection {
+            crate::detect::DetectionResult::Installed { version, .. } => {
+                if version < planned.target_version {
+                    tracing::warn!(
+                        package = %pkg_id,
+                        detected = %version,
+                        expected = %planned.target_version,
+                        "post-install version mismatch"
+                    );
                 }
             }
-        }
-
-        if let Some(disk) = best_match {
-            let available = disk.available_space();
-            // Require at least 100 MB free (conservative minimum)
-            const MIN_FREE: u64 = 100 * 1024 * 1024;
-            if available < MIN_FREE {
-                return Err(format!(
-                    "insufficient disk space: {available} bytes available, need at least {MIN_FREE}"
-                ));
+            crate::detect::DetectionResult::InstalledUnknownVersion { .. } => {
+                tracing::info!(
+                    package = %pkg_id,
+                    "post-install detected but version unknown — verification skipped"
+                );
             }
-        } else {
-            return Err("could not determine disk for temp directory".into());
+            _ => {
+                tracing::warn!(
+                    package = %pkg_id,
+                    "post-install detection did not find package — verification skipped"
+                );
+            }
         }
+    }
 
-        Ok(())
+    fn record_history(&self, result: &PackageResult) {
+        let Ok(conn) = self.db.lock() else {
+            return;
+        };
+        let op_type = if result.from_version.raw == "0.0.0" || result.from_version.raw.is_empty() {
+            super::history::OperationType::Install
+        } else {
+            super::history::OperationType::Update
+        };
+        let record = super::history::OperationRecord {
+            id: 0,
+            package_id: result.package_id.as_ref().to_string(),
+            operation_type: op_type,
+            from_version: Some(result.from_version.raw.clone()),
+            to_version: Some(result.to_version.raw.clone()),
+            status: result.status.clone(),
+            duration_ms: result.duration.as_millis() as u64,
+            error_message: result.error.clone(),
+            created_at: chrono::Utc::now(),
+        };
+        if let Err(e) = super::history::record_operation(&conn, &record) {
+            tracing::warn!(package = %result.package_id, "failed to record operation history: {e}");
+        }
     }
 
     /// Derive a reasonable filename for the downloaded installer.
-    #[allow(dead_code)] // Called by `execute_single`.
     fn installer_filename(planned: &crate::engine::planner::PlannedUpdate) -> String {
         // Extract extension from URL, default to .exe
         let url_path = planned.version_entry.url.rsplit('/').next().unwrap_or("");
@@ -1590,5 +1599,358 @@ mod tests {
             result.failed.is_empty(),
             "no packages should be processed when pre-cancelled"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Characterisation tests for the `execute_single` pipeline outcomes
+    // -----------------------------------------------------------------------
+
+    /// Downloader that records every requested URL and then succeeds.
+    struct RecordingDownloader {
+        urls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+    impl crate::traits::Downloader for RecordingDownloader {
+        fn download(
+            &self,
+            request: &crate::download::DownloadRequest,
+            _cancel_token: tokio_util::sync::CancellationToken,
+        ) -> impl Future<Output = Result<crate::download::DownloadResult, CoreError>> {
+            self.urls.lock().unwrap().push(request.url.clone());
+            std::future::ready(Ok(crate::download::DownloadResult::Cached {
+                path: std::path::PathBuf::from("/tmp/fake-installer.exe"),
+            }))
+        }
+    }
+
+    struct FailingDownloader;
+    impl crate::traits::Downloader for FailingDownloader {
+        fn download(
+            &self,
+            request: &crate::download::DownloadRequest,
+            _cancel_token: tokio_util::sync::CancellationToken,
+        ) -> impl Future<Output = Result<crate::download::DownloadResult, CoreError>> {
+            std::future::ready(Err(CoreError::DownloadFailed {
+                url: request.url.clone(),
+                status: 503,
+                reason: "unavailable".into(),
+            }))
+        }
+    }
+
+    struct FailingInstaller;
+    impl crate::traits::Installer for FailingInstaller {
+        fn install(
+            &self,
+            _request: &crate::install::types::InstallRequest,
+        ) -> impl Future<Output = Result<crate::install::types::InstallResult, CoreError>> {
+            std::future::ready(Err(CoreError::ElevationRequired))
+        }
+        fn uninstall(
+            &self,
+            _request: &crate::install::types::UninstallRequest,
+        ) -> impl Future<Output = Result<(), CoreError>> {
+            std::future::ready(Ok(()))
+        }
+        fn supports(&self, _method: &crate::types::InstallMethod) -> bool {
+            true
+        }
+    }
+
+    /// Run `execute_single` on `planned` and return the result with every emitted event.
+    /// Preflight checks that find no blocking process and enough disk space, without touching
+    /// the system.
+    const PREFLIGHT_PASS: Preflight = Preflight {
+        process_running: |_| None,
+        disk_space: |_| Ok(()),
+    };
+
+    async fn run_single<D, I>(
+        downloader: D,
+        installer: I,
+        planned: &crate::engine::planner::PlannedUpdate,
+        asset_selector: Option<AssetSelector>,
+    ) -> (PackageResult, Vec<Event>)
+    where
+        D: crate::traits::Downloader + Send + Sync,
+        I: crate::traits::Installer + Send + Sync,
+    {
+        run_single_with(
+            &PREFLIGHT_PASS,
+            downloader,
+            installer,
+            planned,
+            asset_selector,
+        )
+        .await
+    }
+
+    async fn run_single_with<D, I>(
+        preflight: &Preflight,
+        downloader: D,
+        installer: I,
+        planned: &crate::engine::planner::PlannedUpdate,
+        asset_selector: Option<AssetSelector>,
+    ) -> (PackageResult, Vec<Event>)
+    where
+        D: crate::traits::Downloader + Send + Sync,
+        I: crate::traits::Installer + Send + Sync,
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let orch = UpdateOrchestrator::new(
+            &dir.path().join("orchestration.lock"),
+            MockPackageSource,
+            MockLedgerStore,
+            downloader,
+            installer,
+            MockBackupManager,
+            std::sync::Arc::new(std::sync::Mutex::new(db)),
+            dir.path().join("downloads"),
+        )
+        .unwrap();
+
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events_clone = events.clone();
+        let on_event: EventCallback = Box::new(move |e| {
+            events_clone.lock().unwrap().push(e);
+        });
+
+        let result = orch
+            .execute_single_with(
+                preflight,
+                planned,
+                &on_event,
+                &asset_selector,
+                &CancellationToken::new(),
+                true,
+                &crate::config::InstallScope::default(),
+                &None,
+            )
+            .await;
+        let captured = events.lock().unwrap().clone();
+        (result, captured)
+    }
+
+    fn package_complete(events: &[Event]) -> (String, Option<String>) {
+        match events.last() {
+            Some(Event::PackageComplete { status, error, .. }) => (status.clone(), error.clone()),
+            other => panic!("last event should be PackageComplete, got {other:?}"),
+        }
+    }
+
+    fn two_assets() -> Vec<crate::catalog::types::ReleaseAsset> {
+        ["a", "b"]
+            .iter()
+            .map(|n| crate::catalog::types::ReleaseAsset {
+                name: (*n).to_string(),
+                url: format!("https://example.com/{n}.exe"),
+                size: 1,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn execute_single_success_emits_started_then_succeeded() {
+        let mut planned = test_planned_update("nina-app");
+        planned.has_backup_config = true; // no backup section, so only the step count changes
+        let urls = std::sync::Arc::default();
+        let (result, events) = run_single(
+            RecordingDownloader { urls },
+            SuccessInstaller,
+            &planned,
+            None,
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Success);
+        assert!(result.error.is_none());
+        assert!(result.backup_path.is_none());
+        assert!(
+            matches!(
+                events.first(),
+                Some(Event::PackageStarted { step_count: 6, .. })
+            ),
+            "started event carries the 6-step count when a backup is configured"
+        );
+        assert_eq!(package_complete(&events), ("succeeded".into(), None));
+    }
+
+    #[tokio::test]
+    async fn execute_single_download_failure_reports_failed() {
+        let planned = test_planned_update("nina-app");
+        let (result, events) =
+            run_single(FailingDownloader, SuccessInstaller, &planned, None).await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        let error = result.error.expect("failed result carries the error");
+        assert!(error.starts_with("download failed: "), "got {error}");
+        assert_eq!(package_complete(&events), ("failed".into(), Some(error)));
+    }
+
+    #[tokio::test]
+    async fn execute_single_install_failure_reports_failed() {
+        let planned = test_planned_update("nina-app");
+        let (result, events) = run_single(
+            RecordingDownloader {
+                urls: std::sync::Arc::default(),
+            },
+            FailingInstaller,
+            &planned,
+            None,
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        let error = result.error.expect("failed result carries the error");
+        assert!(error.starts_with("install failed: "), "got {error}");
+        assert_eq!(package_complete(&events), ("failed".into(), Some(error)));
+    }
+
+    #[tokio::test]
+    async fn execute_single_empty_url_fails_before_download() {
+        let mut planned = test_planned_update("nina-app");
+        planned.version_entry.url = String::new();
+        let urls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (result, events) = run_single(
+            RecordingDownloader { urls: urls.clone() },
+            SuccessInstaller,
+            &planned,
+            None,
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("no download URL in catalog for nina-app 2.0.0")
+        );
+        assert_eq!(package_complete(&events).0, "failed");
+        assert!(urls.lock().unwrap().is_empty(), "nothing is downloaded");
+    }
+
+    #[test]
+    fn resolve_download_url_picks_from_assets() {
+        // (assets, selector choice, expected URL)
+        let single = vec![two_assets().remove(1)];
+        let cases: Vec<(Vec<_>, Option<Option<usize>>, &str)> = vec![
+            (vec![], None, "https://example.com/installer.exe"),
+            (single, None, "https://example.com/b.exe"),
+            (two_assets(), None, "https://example.com/a.exe"),
+            (two_assets(), Some(Some(1)), "https://example.com/b.exe"),
+        ];
+        for (assets, choice, expected) in cases {
+            let mut planned = test_planned_update("nina-app");
+            planned.version_entry.assets = assets;
+            let on_event: EventCallback = Box::new(|_| {});
+            let run = PackageRun {
+                planned: &planned,
+                on_event: &on_event,
+                preflight: &PREFLIGHT_PASS,
+                start: std::time::Instant::now(),
+            };
+            let selector: Option<AssetSelector> =
+                choice.map(|c| Box::new(move |_: &str, _: &[_]| c) as AssetSelector);
+            assert_eq!(run.resolve_download_url(&selector).unwrap(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn execute_single_downloads_the_selected_asset() {
+        let mut planned = test_planned_update("nina-app");
+        planned.version_entry.assets = two_assets();
+        let urls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let selector: AssetSelector = Box::new(|_, _| Some(1));
+        let (result, _) = run_single(
+            RecordingDownloader { urls: urls.clone() },
+            SuccessInstaller,
+            &planned,
+            Some(selector),
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Success);
+        assert_eq!(*urls.lock().unwrap(), vec!["https://example.com/b.exe"]);
+    }
+
+    #[tokio::test]
+    async fn execute_single_blocked_by_running_process_fails_before_download() {
+        let planned = test_planned_update("nina-app");
+        let preflight = Preflight {
+            process_running: |name| {
+                assert_eq!(name, "nina-app.exe");
+                Some(crate::engine::process::ProcessInfo {
+                    name: "nina-app.exe".into(),
+                    pid: 42,
+                    exe_path: None,
+                })
+            },
+            disk_space: |_| Ok(()),
+        };
+        let urls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (result, events) = run_single_with(
+            &preflight,
+            RecordingDownloader { urls: urls.clone() },
+            SuccessInstaller,
+            &planned,
+            None,
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("process nina-app.exe (PID 42) is running")
+        );
+        assert!(matches!(
+            events.last(),
+            Some(Event::ProcessBlocking { pid: 42, .. })
+        ));
+        assert!(urls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn execute_single_disk_check_failure_fails_before_download() {
+        let planned = test_planned_update("nina-app");
+        let preflight = Preflight {
+            process_running: |_| None,
+            disk_space: |_| Err("full".into()),
+        };
+        let (result, events) = run_single_with(
+            &preflight,
+            RecordingDownloader {
+                urls: std::sync::Arc::default(),
+            },
+            SuccessInstaller,
+            &planned,
+            None,
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        assert_eq!(result.error.as_deref(), Some("disk space check: full"));
+        assert_eq!(package_complete(&events).0, "failed");
+    }
+
+    #[tokio::test]
+    async fn execute_single_declined_asset_selection_fails() {
+        let mut planned = test_planned_update("nina-app");
+        planned.version_entry.assets = two_assets();
+        let selector: AssetSelector = Box::new(|_, _| None);
+        let (result, events) = run_single(
+            RecordingDownloader {
+                urls: std::sync::Arc::default(),
+            },
+            SuccessInstaller,
+            &planned,
+            Some(selector),
+        )
+        .await;
+
+        assert_eq!(result.status, OperationStatus::Failed);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("asset selection cancelled for nina-app")
+        );
+        assert_eq!(package_complete(&events).0, "failed");
     }
 }
