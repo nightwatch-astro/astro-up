@@ -21,9 +21,3 @@ export interface LogEntry {
   target: string;
   message: string;
 }
-
-export interface ConfigSnapshot {
-  id: string;
-  timestamp: string;
-  config: Record<string, unknown>;
-}
