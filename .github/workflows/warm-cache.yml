@@ -100,7 +100,7 @@ jobs:
     name: Rust Lint
     needs: probe
     if: ${{ !cancelled() && (needs.probe.result != 'success' || needs.probe.outputs.cold != 'false') }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@788846eab4f001dc2728fefd84ce406f16c8dcc2 # v3.5.1
     permissions:
       contents: read
     with:
@@ -114,7 +114,7 @@ jobs:
     name: Rust Tests
     needs: probe
     if: ${{ !cancelled() && (needs.probe.result != 'success' || needs.probe.outputs.cold != 'false') }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/test.yml@788846eab4f001dc2728fefd84ce406f16c8dcc2 # v3.5.1
     permissions:
       contents: read
     with:
