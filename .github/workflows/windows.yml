@@ -62,7 +62,7 @@ jobs:
         with:
           components: clippy
       # Cargo dependencies and target/ through rust-cache, nextest through taiki-e. No project install.
-      - uses: sjors-agentic/ci-workflows/actions/setup-ci@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
+      - uses: sjors-agentic/ci-workflows/actions/setup-ci@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
         with:
           install: none
           cargo-tools: ${{ (inputs.suite == 'unit' || inputs.suite == 'integration') && 'cargo-nextest' || '' }}
