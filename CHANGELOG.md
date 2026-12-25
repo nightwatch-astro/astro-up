@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.2.0](https://github.com/nightwatch-astro/astro-up/compare/v0.1.36...v0.2.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* relicense from Apache-2.0 to AGPL-3.0-only ([#1104](https://github.com/nightwatch-astro/astro-up/issues/1104))
+
+### Features
+
+* apply theme preference in frontend and switch CI to sccache ([#1134](https://github.com/nightwatch-astro/astro-up/issues/1134)) ([2456ba4](https://github.com/nightwatch-astro/astro-up/commit/2456ba4b39f566cfb72d54d01b062a71826573f5))
+
+
+### Bug Fixes
+
+* **ci:** refresh lockfiles for advisories and satisfy shellcheck SC2129 ([#1213](https://github.com/nightwatch-astro/astro-up/issues/1213)) ([79d77f8](https://github.com/nightwatch-astro/astro-up/commit/79d77f82df624200d6f00ac37cf73423c3c937e4))
+* **deps:** update zip to v9.9.0 [SECURITY] ([a1a1156](https://github.com/nightwatch-astro/astro-up/commit/a1a1156506bd9b5d84ce03b2fe3f310e3c190765))
+* drop the stale workspace version pin blocking the 0.2.0 release ([#1135](https://github.com/nightwatch-astro/astro-up/issues/1135)) ([d3bdbd9](https://github.com/nightwatch-astro/astro-up/commit/d3bdbd9a2bc544fa63c70c927a4831a1b22f0ca2))
+* **release:** stage releases as drafts for immutable releases ([#1193](https://github.com/nightwatch-astro/astro-up/issues/1193)) ([574e69d](https://github.com/nightwatch-astro/astro-up/commit/574e69db94d6ae1734fc5b7e54afbc4a2795fb66))
+
+
+### Miscellaneous
+
+* relicense from Apache-2.0 to AGPL-3.0-only ([#1104](https://github.com/nightwatch-astro/astro-up/issues/1104)) ([5187589](https://github.com/nightwatch-astro/astro-up/commit/518758931f70165e3b08837eaad8d8c3569af6d8))
+
 ## [0.1.36](https://github.com/nightwatch-astro/astro-up/compare/v0.1.35...v0.1.36) (2026-04-15)
 
 
