@@ -12,11 +12,6 @@
       "force-tag-creation": true
     }
   },
-  "plugins": [
-    {
-      "type": "cargo-workspace"
-    }
-  ],
   "exclude-paths": [
     "specs",
     ".specify",
