@@ -163,11 +163,11 @@ dependencies = [
 
 [[package]]
 name = "astro-up"
-version = "0.1.36"
+version = "0.2.0"
 
 [[package]]
 name = "astro-up-cli"
-version = "0.1.36"
+version = "0.2.0"
 dependencies = [
  "assert_cmd",
  "astro-up-core",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "astro-up-core"
-version = "0.1.36"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "directories",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "astro-up-gui"
-version = "0.1.36"
+version = "0.2.0"
 dependencies = [
  "astro-up-core",
  "chrono",
