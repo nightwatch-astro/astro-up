@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
           # vitest --changed needs the base commit, so a plain pull request fetches the history.
           fetch-depth: ${{ github.event_name == 'pull_request' && !inputs.heavy-tier && '0' || '1' }}
-      - uses: sjors-agentic/ci-workflows/actions/setup-ci@436728dc76a82bf22beb4c8f85431796657c7e2e # v3.10.3
+      - uses: sjors-agentic/ci-workflows/actions/setup-ci@3a824314def9799e7e9aced630590e0cea259900 # v3.16.0
         with:
           tools: node@22
           install-dirs: '["frontend"]'
@@ -46,7 +46,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         run: pnpm lint
         working-directory: frontend
-      - uses: sjors-agentic/ci-workflows/actions/test@436728dc76a82bf22beb4c8f85431796657c7e2e # v3.10.3
+      - uses: sjors-agentic/ci-workflows/actions/test@3a824314def9799e7e9aced630590e0cea259900 # v3.16.0
         with:
           runner: vitest
           working-directory: frontend
