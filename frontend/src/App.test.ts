@@ -1,13 +1,27 @@
 // Copyright (C) 2024-2026 Sjors Robroek
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { describe, it, expect, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import PrimeVue from "primevue/config";
 import ToastService from "primevue/toastservice";
+import { RouterLink } from "vue-router";
 import { VueQueryPlugin, QueryClient } from "@tanstack/vue-query";
 import router from "./router";
 import App from "./App.vue";
+import AppSidebar from "./components/layout/AppSidebar.vue";
+
+const features = vi.hoisted(() => ({ FEATURE_BACKUP: false }));
+
+vi.mock("./features", () => ({
+  get FEATURE_BACKUP() {
+    return features.FEATURE_BACKUP;
+  },
+}));
+
+afterEach(() => {
+  features.FEATURE_BACKUP = false;
+});
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
@@ -42,12 +56,13 @@ function mountApp() {
   });
 }
 
-describe("App", () => {
-  it("mounts and contains app name", () => {
-    const wrapper = mountApp();
-    expect(wrapper.text()).toContain("Astro-Up");
-  });
+// A view whose render throws leaves a comment node behind: App.vue captures the error and the instance stays.
+function expectMatchedViewRendered(wrapper: ReturnType<typeof mountApp>) {
+  const view = router.currentRoute.value.matched[0].components!.default;
+  expect(wrapper.findComponent(view).vm.$el).toBeInstanceOf(HTMLElement);
+}
 
+describe("App", () => {
   it("displays version string", () => {
     const wrapper = mountApp();
     expect(wrapper.text()).toMatch(/v\d+\.\d+\.\d+/);
@@ -57,50 +72,46 @@ describe("App", () => {
     const wrapper = mountApp();
     expect(wrapper.findComponent({ name: "Toast" }).exists()).toBe(true);
   });
-
-  it("renders sidebar navigation", () => {
-    const wrapper = mountApp();
-    expect(wrapper.text()).toContain("Dashboard");
-    expect(wrapper.text()).toContain("Catalog");
-    expect(wrapper.text()).toContain("Installed");
-    expect(wrapper.text()).not.toContain("Backup");
-    expect(wrapper.text()).toContain("Settings");
-  });
 });
 
 describe("View smoke tests", () => {
-  it("Dashboard renders stats and activity", async () => {
-    const wrapper = mountApp();
-    await router.push("/");
-    await router.isReady();
-    expect(wrapper.text()).toContain("Dashboard");
-    expect(wrapper.text()).toContain("Installed");
-    expect(wrapper.text()).toContain("Updates");
-    expect(wrapper.text()).toContain("Scan Installed");
-  });
+  it.each(router.getRoutes().filter((route) => route.name !== "backup"))(
+    "$name route mounts its view",
+    async (route) => {
+      const wrapper = mountApp();
+      await router.push(route.path.replace(":id", "nonexistent"));
+      await flushPromises();
+      expect(router.currentRoute.value.name).toBe(route.name);
+      expectMatchedViewRendered(wrapper);
+    },
+  );
 
-  it("Catalog renders search and grid", async () => {
+  it("the disabled backup flag hides the Backup entry and redirects its route", async () => {
     const wrapper = mountApp();
-    await router.push("/catalog");
-    await router.isReady();
-    expect(wrapper.text()).toContain("Catalog");
-    expect(wrapper.find("input").exists()).toBe(true);
-  });
-
-  it("Installed renders grouped sections", async () => {
-    const wrapper = mountApp();
-    await router.push("/installed");
-    await router.isReady();
-    expect(wrapper.text()).toContain("Installed");
-    expect(wrapper.text()).toContain("Re-scan");
-  });
-
-  it("Backup route redirects to dashboard when feature is disabled", async () => {
-    const wrapper = mountApp();
+    await router.push("/settings");
     await router.push("/backup");
-    await router.isReady();
+    await flushPromises();
     expect(router.currentRoute.value.name).toBe("dashboard");
-    expect(wrapper.text()).toContain("Dashboard");
+    const links = wrapper.findAllComponents(RouterLink).map((link) => link.props("to"));
+    expect(links).toContain("/settings");
+    expect(links).not.toContain("/backup");
+  });
+
+  it("the enabled backup flag shows a Backup entry that opens its view", async () => {
+    features.FEATURE_BACKUP = true;
+    const wrapper = mountApp();
+    await router.push("/settings");
+    await flushPromises();
+    const backupLink = wrapper
+      .findComponent(AppSidebar)
+      .findAllComponents(RouterLink)
+      .find((link) => link.props("to") === "/backup");
+    expect(backupLink).toBeDefined();
+    await backupLink!.trigger("click");
+    await vi.dynamicImportSettled();
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("backup");
+    expectMatchedViewRendered(wrapper);
   });
 
   it("Settings renders sidebar nav with 8 sections (backup hidden)", async () => {

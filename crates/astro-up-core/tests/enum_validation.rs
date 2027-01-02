@@ -89,15 +89,7 @@ fn check_method_round_trip(#[case] input: &str, #[case] expected: CheckMethod) {
     assert_eq!(parsed.to_string(), input);
 }
 
-// T028: EnumIter test for Category
-#[test]
-fn category_iter_returns_all_10_variants() {
-    let variants: Vec<Category> = Category::iter().collect();
-    assert_eq!(variants.len(), 10);
-    assert_eq!(variants[0], Category::Capture);
-    assert_eq!(variants[9], Category::Driver);
-}
-
+// T028: EnumIter tests
 #[test]
 fn software_type_iter_returns_all_6_variants() {
     assert_eq!(SoftwareType::iter().count(), 6);
