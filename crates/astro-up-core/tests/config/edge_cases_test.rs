@@ -68,7 +68,8 @@ fn config_list_empty_db_returns_all_defaults() {
     let config = load_config(&db_path, paths, log_file, &[]).unwrap();
 
     let list = config_list(&config, &[]);
-    assert_eq!(list.len(), 45);
+    let listed: Vec<String> = list.iter().map(|(key, _, _)| key.clone()).collect();
+    assert_eq!(listed, config.known_keys());
     assert!(list.iter().all(|(_, _, overridden)| !overridden));
 }
 
