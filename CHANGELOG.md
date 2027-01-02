@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/nightwatch-astro/astro-up/compare/v0.2.0...v0.2.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** migrate self_update to 1.4 ([#1241](https://github.com/nightwatch-astro/astro-up/issues/1241)) ([62f6853](https://github.com/nightwatch-astro/astro-up/commit/62f68530eea94e1625070e83bf936b71e2598207))
+* **deps:** migrate self_update to 1.4 to drop zip 6 and quick-xml 0.38 advisories ([62f6853](https://github.com/nightwatch-astro/astro-up/commit/62f68530eea94e1625070e83bf936b71e2598207))
+
 ## [0.2.0](https://github.com/nightwatch-astro/astro-up/compare/v0.1.36...v0.2.0) (2026-12-30)
 
 
