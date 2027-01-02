@@ -24,7 +24,8 @@ pub async fn handle_self_update(dry_run: bool, mode: &OutputMode) -> Result<()> 
             .repo_owner("nightwatch-astro")
             .repo_name("astro-up")
             .build()
-            .and_then(self_update::backends::github::ReleaseList::fetch)
+            .and_then(|list| list.fetch())
+            .map(self_update::Releases::into_vec)
     })
     .await
     .map_err(|e| eyre!("task join error: {e}"))?;
@@ -52,7 +53,8 @@ pub async fn handle_self_update(dry_run: bool, mode: &OutputMode) -> Result<()> 
 
     let latest_release = releases.first();
     let latest_version = latest_release.and_then(|r| {
-        let tag = r.version.strip_prefix('v').unwrap_or(&r.version);
+        let tag = r.version();
+        let tag = tag.strip_prefix('v').unwrap_or(tag);
         semver::Version::parse(tag).ok()
     });
 
@@ -100,7 +102,7 @@ pub async fn handle_self_update(dry_run: bool, mode: &OutputMode) -> Result<()> 
     // and it was derived from `latest_release` via `.and_then()`.
     #[allow(clippy::unwrap_used)]
     let release = latest_release.unwrap();
-    let asset = release.assets.iter().find(|a| a.name == asset_name);
+    let asset = release.assets().iter().find(|a| a.name() == asset_name);
 
     let Some(asset) = asset else {
         println!("No CLI binary found in release assets (expected '{asset_name}').");
@@ -112,17 +114,16 @@ pub async fn handle_self_update(dry_run: bool, mode: &OutputMode) -> Result<()> 
     println!("Downloading {asset_name}...");
 
     // Download the raw binary into a temp file, then self-replace.
-    let download_url = asset.download_url.clone();
+    let download_url = asset.download_url().to_owned();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let tmp_dir = std::env::temp_dir().join("astro-up-update");
         std::fs::create_dir_all(&tmp_dir).map_err(|e| eyre!("failed to create temp dir: {e}"))?;
         let tmp_path = tmp_dir.join(asset_name);
 
         self_update::Download::from_url(&download_url)
-            .set_header(
+            .request_header(
                 reqwest::header::ACCEPT,
-                #[allow(clippy::unwrap_used)]
-                "application/octet-stream".parse().unwrap(),
+                reqwest::header::HeaderValue::from_static("application/octet-stream"),
             )
             .download_to(
                 &std::fs::File::create(&tmp_path)
@@ -130,7 +131,7 @@ pub async fn handle_self_update(dry_run: bool, mode: &OutputMode) -> Result<()> 
             )
             .map_err(|e| eyre!("download failed: {e}"))?;
 
-        self_update::self_replace::self_replace(&tmp_path)
+        self_replace::self_replace(&tmp_path)
             .map_err(|e| eyre!("failed to replace binary: {e}"))?;
 
         // Clean up temp file
